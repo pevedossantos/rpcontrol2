@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "3";
+const VERSAO = "4";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -39,27 +39,31 @@ async function todos(q) { // busca em páginas de 1000
 
 /* ===== estado ===== */
 let EU = null;
-const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [] };
+const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [], acessos: [], log: [] };
 const ui = { fase: "carregando", modo: "entrar", erroLogin: "", tab: "", setSub: "efetivos", setor: "Sul", hora: 19, data: hoje(), sel: {}, chave: "", sujo: false, defmF: "", movSel: {}, solF: "pend", solTipo: "", fDias: 1 };
-const abas = () => { if (!EU) return []; const a = new Set(ABAS_CARGO[EU.cargo] || []); if (EU.adm) ABAS_CARGO.tengen.forEach(x => a.add(x)); return ["defm", "setores", "mov", "sol", "geral"].filter(x => a.has(x)); };
-const alto = () => EU && (EU.adm || ["adm", "tengen", "celgen", "adjunto", "federal"].includes(EU.cargo));
-const minhaEtapa = () => EU ? Object.keys(ETAPA).filter(k => ETAPA[k][2] === EU.cargo || EU.cargo === "federal" || EU.adm) : [];
+const ehAdm = () => !!EU && (EU.adm || EU.cargo === "adm") && !EU.bloqueado;
+const pode = k => { if (!EU || EU.bloqueado) return false; if (ehAdm()) return true; const a = D.acessos.find(x => x.cargo === EU.cargo); return !!(a && a.perms && a.perms[k]); };
+const abas = () => EU ? ["defm", "setores", "mov", "sol", "geral"].filter(pode) : [];
+const alto = () => pode("todos_setores");
+const marcaSetor = s => pode("presenca_todos") || (EU && EU.cargo === "cmd" && EU.setor === s && !EU.bloqueado);
+const minhaEtapa = () => EU ? Object.keys(ETAPA).filter(k => ETAPA[k][2] === EU.cargo || EU.cargo === "federal" || ehAdm()) : [];
 const cargoLinha = () => EU.cargo === "adm" ? "ADMINISTRADOR" : EU.cargo === "cmd" ? `${EU.funcao === "1CMD" ? "1º" : "2º"} COMANDO · SETOR ${String(EU.setor).toUpperCase()}` : (CARGO_NOME[EU.cargo] || "").toUpperCase() + (EU.adm ? " · ADM" : "");
 
 async function carregar() {
   const { data: eu, error } = await sb.from("rc_contas").select("*").eq("user_id", (await sb.auth.getUser()).data.user.id).maybeSingle();
   if (error) throw error;
   EU = eu;
-  if (!EU || EU.cargo === "pendente") return;
+  if (!EU || EU.cargo === "pendente" || EU.bloqueado) return;
+  const { data: ac } = await sb.from("rc_acessos").select("*"); D.acessos = ac || [];
   const desde = add(hoje(), -14);
   const jobs = [
     todos(() => sb.from("rc_efetivos").select("*").eq("ativo", true).order("qra")).then(r => D.efetivos = r),
     todos(() => sb.from("rc_presencas").select("data,hora,setor,efetivo_id,status").gte("data", desde)).then(r => D.pres = r),
     todos(() => sb.from("rc_solicitacoes").select("*").order("criado_em", { ascending: false })).then(r => D.sol = r)
   ];
-  if (alto() || EU.cargo === "defm") jobs.push(todos(() => sb.from("rc_defm").select("*").order("qra")).then(r => D.defm = r));
-  if (alto()) jobs.push(todos(() => sb.from("rc_movimentacoes").select("*").order("criado_em", { ascending: false })).then(r => D.mov = r));
-  if (EU.adm) jobs.push(todos(() => sb.from("rc_contas").select("*").order("criado_em")).then(r => D.contas = r));
+  if (pode("defm") || pode("mov")) jobs.push(todos(() => sb.from("rc_defm").select("*").order("qra")).then(r => D.defm = r)); else D.defm = [];
+  if (pode("mov") || pode("geral")) jobs.push(todos(() => sb.from("rc_movimentacoes").select("*").order("criado_em", { ascending: false })).then(r => D.mov = r));
+  if (ehAdm()) jobs.push(todos(() => sb.from("rc_contas").select("*").order("criado_em")).then(r => D.contas = r));
   await Promise.all(jobs);
 }
 async function carregarDia() { // presenças de um dia fora da janela carregada
@@ -104,13 +108,15 @@ function vLogin() {
   ${c ? `<div class="sub">Depois de criar, o ADM libera o seu acesso e define o seu cargo.</div>` : ""}</form></div>`;
 }
 const vPendente = () => `<div class="login">${BRASAO}<div class="card"><h2>Aguardando liberação</h2><p>Olá, <b>${esc(EU.qra)}</b>. Sua conta foi criada. O ADM precisa liberar o seu acesso e definir o seu cargo.</p><button class="btn" data-recarregar>Já fui liberado</button><button class="btn sec" data-sair>Sair</button></div></div>`;
+const vBloqueado = () => `<div class="login">${BRASAO}<div class="card"><h2>Conta bloqueada</h2><p>A conta <b>${esc(EU ? EU.qra : "")}</b> foi bloqueada. Fale com o Administrador.</p><button class="btn sec" data-sair>Sair</button></div></div>`;
 const vErro = () => `<div class="login">${BRASAO}<div class="card"><h2>Erro ao carregar</h2><p class="sub">${esc(ui.erro)}</p><p class="sub">Confira se o <b>supabase/schema.sql</b> foi rodado no Supabase.</p><button class="btn" data-recarregar>Tentar de novo</button><button class="btn sec" data-sair>Sair</button></div></div>`;
 const vConfig = () => `<div class="login"><div class="card"><h2>Configuração</h2><p>Preencha o <b>config.js</b> com a URL e a chave publishable do Supabase.</p></div></div>`;
 
 /* ===== estrutura ===== */
 function header() {
-  const pend = EU.adm ? D.contas.filter(c => c.cargo === "pendente").length : 0;
-  return `<header><div class="wrap top"><button class="me" data-perfil><div class="av">${esc(iniciais(EU.qra))}${pend ? `<span class="nb">${pend}</span>` : ""}</div><div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
+  const pend = ehAdm() ? D.contas.filter(c => c.cargo === "pendente").length : 0;
+  return `<header><div class="wrap top"><button class="me" data-perfil><div class="av">${esc(iniciais(EU.qra))}</div><div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
+  ${ehAdm() ? `<button class="ico adm ${ui.tab === "admin" ? "on" : ""}" data-admin title="Administração"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/><path d="M9.5 12.5 11 14l3.5-3.5"/></svg>${pend ? `<span class="nb">${pend}</span>` : ""}</button>` : ""}
   <button class="ico" data-sair title="Sair">${svg("sair")}</button></div></header>`;
 }
 function nav() {
@@ -156,11 +162,11 @@ function vEfetivos() {
   const l = doSetor(ui.setor); const sem = l.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length; const nf = l.length - sem.length;
   const ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
   let h = `<div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
-  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${EU.adm ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${EU.adm && l.length ? `<div class="sub" style="margin:-6px 0 4px">Toque em um efetivo para editar.</div>` : ""}`;
+  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${pode("editar_efetivos") ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${pode("editar_efetivos") && l.length ? `<div class="sub" style="margin:-6px 0 4px">Toque em um efetivo para editar.</div>` : ""}`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
     const s = status(e.id), fe = ferias(e);
-    h += `<div class="row" ${EU.adm ? `data-editef="${e.id}" style="cursor:pointer"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
+    h += `<div class="row" ${pode("editar_efetivos") ? `data-editef="${e.id}" style="cursor:pointer"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
   });
   return h + `</div>`;
 }
@@ -182,7 +188,7 @@ function vPresenca() {
     <div class="pres"><button class="p ${v === "p" ? "on" : ""}" data-pr="${e.id}|p">P</button><button class="j ${v === "j" ? "on" : ""}" data-pr="${e.id}|j">J</button><button class="o ${v === "o" ? "on" : ""}" data-pr="${e.id}|o">OFF</button></div></div>`;
   });
   h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>
-  <div class="acao"><div class="in"><div class="info"><small>${fmt5(ui.data)} · ${ui.hora}h · Setor ${esc(ui.setor)}</small><b><span style="color:var(--okt)">${n("p")} P</span> · <span style="color:#f0cf6a">${n("j")} J</span> · <span style="color:#f09a8c">${n("o")} OFF</span></b></div><button class="btn" data-salvarpres ${ui.sujo ? "" : 'style="opacity:.35"'}>Salvar</button></div></div>`;
+  <div class="acao"><div class="in"><div class="info"><small>${fmt5(ui.data)} · ${ui.hora}h · Setor ${esc(ui.setor)}</small><b><span style="color:var(--okt)">${n("p")} P</span> · <span style="color:#f0cf6a">${n("j")} J</span> · <span style="color:#f09a8c">${n("o")} OFF</span></b></div>${marcaSetor(ui.setor) ? `<button class="btn" data-salvarpres ${ui.sujo ? "" : 'style="opacity:.35"'}>Salvar</button>` : `<span class="sub" style="max-width:110px">Só leitura</span>`}</div></div>`;
   return h;
 }
 
@@ -195,9 +201,9 @@ function vMov() {
     const sel = ui.movSel[d.id] || "";
     h += `<div class="efc"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.obs ? " · " + esc(d.obs) : ""}</span></div>
     <label>Enviar para o setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${sel === s ? "on" : ""}" data-movsel="${d.id}|${s}" style="${cnt(s) === min && sel !== s ? "border-color:#7f9a4f" : ""}">${s}<small style="${cnt(s) === min ? "color:#a9c46a" : ""}">${cnt(s)} efetivos</small></button>`).join("")}</div>
-    <button class="btn" data-setorizar="${d.id}" ${sel ? "" : 'style="opacity:.35"'}>${sel ? "Enviar para o Setor " + sel : "Escolha o setor"}</button></div>`;
+    ${pode("setorizar") ? `<button class="btn" data-setorizar="${d.id}" ${sel ? "" : 'style="opacity:.35"'}>${sel ? "Enviar para o Setor " + sel : "Escolha o setor"}</button>` : ""}</div>`;
   });
-  h += `</div><div class="card"><h2>Transferência entre setores</h2><div class="sub">Escolha um efetivo e o novo setor. Fica registrado no histórico.</div><button class="btn sec" data-transf>Nova transferência</button></div>
+  h += `</div><div class="card"><h2>Transferência entre setores</h2><div class="sub">Escolha um efetivo e o novo setor. Fica registrado no histórico.</div>${pode("setorizar") ? `<button class="btn sec" data-transf>Nova transferência</button>` : `<div class="sub" style="margin-top:8px">Seu cargo não pode transferir.</div>`}</div>
   <div class="card"><h2>Histórico de movimentações</h2>`;
   if (!D.mov.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma movimentação ainda.</div>`;
   D.mov.slice(0, 60).forEach(m => h += movLinha(m));
@@ -275,18 +281,65 @@ function vGeral() {
 
 /* ===== PERFIL / CONTAS (ADM) ===== */
 function vPerfil() {
-  let h = `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div>${EU.email && !EU.email.endsWith("@" + DOMINIO_USUARIO) ? `<div class="sub">${esc(EU.email)}</div>` : ""}</div>
-  <div class="card"><h2>Segurança</h2><button class="btn sec" data-senha>Trocar minha senha</button></div>`;
-  if (EU.adm) {
-    const pend = D.contas.filter(c => c.cargo === "pendente"), ok = D.contas.filter(c => c.cargo !== "pendente");
-    h += `<div class="card"><h2>Contas aguardando liberação (${pend.length})</h2>`;
-    if (!pend.length) h += `<div class="sub" style="text-align:center;padding:10px">Ninguém aguardando.</div>`;
-    pend.forEach(c => h += `<div class="conta"><div class="who"><b>${esc(c.qra)}</b><span>${esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · ${fmt(c.criado_em)}</span></div><div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div></div>`);
-    h += `</div><div class="card"><h2>Contas ativas (${ok.length})</h2>`;
-    ok.forEach(c => h += `<div class="row"><div class="who"><b>${esc(c.qra)}${c.user_id === EU.user_id ? ' <span class="sub">(você)</span>' : ""}</b><span>${c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo]}${c.adm && c.cargo !== "adm" ? " · ADM" : ""}</span></div><button class="btn sm sec" data-editconta="${c.user_id}">Editar</button></div>`);
-    h += `</div><div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol, os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>`;
-  }
-  return h + `<div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
+  return `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div>${EU.email && !EU.email.endsWith("@" + DOMINIO_USUARIO) ? `<div class="sub">${esc(EU.email)}</div>` : ""}</div>
+  <div class="card"><h2>Segurança</h2><button class="btn sec" data-senha>Trocar minha senha</button></div>
+  ${ehAdm() ? `<button class="btn sec" data-admin style="margin:0 0 12px">Abrir Administração</button>` : ""}
+  <div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
+}
+
+/* ===== ADMINISTRAÇÃO ===== */
+const PERM_ABAS = [["defm", "DEFM"], ["setores", "Setores"], ["mov", "Movimentação"], ["sol", "Solicitações"], ["geral", "Geral"]];
+const PERM_CAP = [["todos_setores", "Ver todos os setores", "Efetivos, atividade e listas de todos os setores"], ["presenca_todos", "Marcar presença em todos os setores", "O Comando sempre marca no próprio setor"], ["setorizar", "Setorizar e transferir", "Enviar da DEFM e mudar efetivos de setor"], ["editar_efetivos", "Editar efetivos", "Cadastrar, editar patente/função e tirar do setor"]];
+const cargoConta = c => c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo];
+function vAdmin() {
+  const sub = ui.admSub || "contas";
+  const pend = D.contas.filter(c => c.cargo === "pendente").length;
+  let h = `<div class="card adm-topo"><h2 style="margin:0">Administração</h2><div class="sub">Contas, acessos de cada cargo, registro de atividades e dados.</div></div>
+  <div class="seg seg4">${[["contas", "Contas" + (pend ? ` <span class="cnt">${pend}</span>` : "")], ["acessos", "Acessos"], ["registro", "Registro"], ["dados", "Dados"]].map(([k, n]) => `<button class="${sub === k ? "on" : ""}" data-admsub="${k}">${n}</button>`).join("")}</div>`;
+  return h + ({ contas: vAdmContas, acessos: vAdmAcessos, registro: vAdmRegistro, dados: vAdmDados }[sub])();
+}
+function vAdmContas() {
+  const f = ui.admF || "ativas", q = slug(ui.admQ || "");
+  const grupo = c => c.cargo === "pendente" ? "aguardando" : c.bloqueado ? "bloqueadas" : "ativas";
+  const n = g => D.contas.filter(c => grupo(c) === g).length;
+  const lista = D.contas.filter(c => grupo(c) === f && (!q || slug(c.qra).includes(q) || slug(c.dc).includes(q) || (c.email || "").toLowerCase().includes(q)));
+  let h = `<div class="card" style="padding:12px"><input id="admBusca" type="search" placeholder="Buscar por QRA, DC ou e-mail" value="${esc(ui.admQ || "")}" autocapitalize="none" autocorrect="off">
+  <div class="grid4" style="grid-template-columns:repeat(3,1fr);margin-top:10px">${[["aguardando", "Aguardando"], ["ativas", "Ativas"], ["bloqueadas", "Bloqueadas"]].map(([k, t]) => `<button class="chip ${f === k ? "on" : ""}" data-admf="${k}"><b style="font-size:17px">${n(k)}</b><small>${t}</small></button>`).join("")}</div></div><div class="card">`;
+  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma conta aqui.</div>`;
+  lista.forEach(c => {
+    const eu = c.user_id === EU.user_id, interno = (c.email || "").endsWith("@" + DOMINIO_USUARIO);
+    h += `<div class="conta${c.bloqueado ? " bloq" : ""}"><div class="who"><b>${esc(c.qra)}${eu ? ' <span class="sub">(você)</span>' : ""}</b>
+    <span>${c.cargo === "pendente" ? "Aguardando liberação" : cargoConta(c)}${c.adm && c.cargo !== "adm" ? " · ADM" : ""}${c.bloqueado ? ' · <b style="color:#e48a7e">BLOQUEADA</b>' : ""}</span>
+    <span>${interno ? "login: " + esc(c.email.split("@")[0].toUpperCase()) : esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · desde ${fmt(c.criado_em)}</span></div>
+    ${c.cargo === "pendente" ? `<div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div>`
+      : `<div class="acoes"><button class="btn sm sec" data-editconta="${c.user_id}">Cargo</button>${eu ? "" : `<button class="btn sm sec" data-senhaconta="${c.user_id}">Senha</button><button class="btn sm ${c.bloqueado ? "ok" : "no"}" data-bloq="${c.user_id}|${c.bloqueado ? 0 : 1}">${c.bloqueado ? "Desbloquear" : "Bloquear"}</button>`}</div>`}</div>`;
+  });
+  return h + `</div>`;
+}
+function vAdmAcessos() {
+  const ed = ui.acEd || {};
+  let h = `<div class="card"><div class="sub">Escolha o que cada cargo vê e pode fazer. As regras valem no banco, não só na tela. O <b>Administrador</b> sempre pode tudo, e o caminho das solicitações continua o mesmo.</div></div>`;
+  ["defm", "cmd", "tengen", "celgen", "adjunto", "federal"].forEach(cg => {
+    const base = (D.acessos.find(a => a.cargo === cg) || { perms: {} }).perms; const pm = ed[cg] || base; const mud = !!ed[cg];
+    h += `<div class="card"><div class="hrow"><h2>${CARGO_NOME[cg]}</h2>${mud ? `<button class="btn sm" data-salvarac="${cg}">Salvar</button>` : ""}</div>
+    <div class="sub" style="margin:-4px 0 6px">Abas</div><div class="chips">${PERM_ABAS.map(([k, n]) => `<button class="chip ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}">${pm[k] ? "✓ " : ""}${n}</button>`).join("")}</div>
+    <div class="sub" style="margin:12px 0 2px">Pode fazer</div>${PERM_CAP.map(([k, n, ds]) => `<button class="tgl ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}"><span class="sw"></span><span><b>${n}</b><small>${ds}</small></span></button>`).join("")}
+    ${cg === "cmd" ? `<div class="sub" style="margin-top:8px">O Comando sempre vê e marca presença no próprio setor.</div>` : ""}</div>`;
+  });
+  return h;
+}
+function vAdmRegistro() {
+  if (!ui.logCarregado) { ui.logCarregado = true; sb.from("rc_log").select("*").order("quando", { ascending: false }).range(0, 299).then(({ data }) => { D.log = data || []; render(); }); }
+  const q = slug(ui.logQ || ""); const lista = D.log.filter(l => !q || slug(l.acao + " " + l.detalhe + " " + l.quem).includes(q));
+  let h = `<div class="card" style="padding:12px"><input id="logBusca" type="search" placeholder="Buscar no registro (nome, ação…)" value="${esc(ui.logQ || "")}" autocapitalize="none" autocorrect="off"></div><div class="card"><div class="hrow"><h2>Últimas atividades</h2><button class="btn sm sec" data-logrec>Atualizar</button></div>`;
+  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">${D.log.length ? "Nada encontrado." : "Carregando…"}</div>`;
+  lista.forEach(l => { const d = new Date(l.quando); h += `<div class="mv"><div class="ic" style="font-size:11px;width:44px;flex-direction:column;line-height:1.1">${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}<br><span class="sub" style="font-size:10px">${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span></div><div class="who"><b>${esc(l.acao)}</b><span>${esc(l.detalhe)}${l.detalhe ? " · " : ""}por ${esc(l.quem)}</span></div></div>`; });
+  return h + `</div>`;
+}
+function vAdmDados() {
+  return `<div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol (Sul, Norte, Leste e Centro), os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>
+  <div class="card"><h2>Backup</h2><div class="sub">Baixa um arquivo com contas, efetivos, DEFM, presenças, solicitações, movimentações e acessos. Guarde de tempos em tempos.</div><button class="btn sec" data-backup>Baixar backup</button></div>
+  <div class="card"><h2>Resumo</h2><div class="stats"><div class="stat s-gold"><b>${D.contas.filter(c => c.cargo !== "pendente" && !c.bloqueado).length}</b><span>Contas ativas</span></div><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos</span></div><div class="stat s-gold"><b>${D.sol.filter(s => s.status === "pend").length}</b><span>Solicitações abertas</span></div></div></div>`;
 }
 function formConta(id) {
   const c = D.contas.find(x => x.user_id === id); ui.conta = { cargo: c.cargo === "pendente" ? "cmd" : c.cargo, funcao: c.funcao || "1CMD", setor: c.setor || "Sul", adm: c.adm };
@@ -297,7 +350,7 @@ function formConta(id) {
     ${k.cargo === "cmd" ? `<label>Função</label><div class="grid4" style="grid-template-columns:1fr 1fr">${["1CMD", "2CMD"].map(f => `<button class="chip ${k.funcao === f ? "on" : ""}" data-cfun="${f}">${f === "1CMD" ? "1º Comando" : "2º Comando"}</button>`).join("")}</div>
     <label>Setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${k.setor === s ? "on" : ""}" data-cset="${s}">${s}</button>`).join("")}</div>` : ""}
     ${k.cargo === "adm" ? `<div class="sub" style="margin-top:10px">O Administrador não tem patente: vê e edita tudo e gerencia as contas.</div>` : `<label>Também é administrador?</label><div class="grid4" style="grid-template-columns:1fr 1fr"><button class="chip ${!k.adm ? "on" : ""}" data-cadm="0">Não</button><button class="chip ${k.adm ? "on" : ""}" data-cadm="1">Sim · gerencia contas</button></div>`}
-    <button class="btn" data-salvarconta="${id}">Salvar</button>${id !== EU.user_id && c.cargo !== "pendente" ? `<button class="btn sec" data-remconta="${id}">Remover acesso</button>` : ""}`;
+    <button class="btn" data-salvarconta="${id}">${c.cargo === "pendente" ? "Liberar acesso" : "Salvar"}</button>${id !== EU.user_id && c.cargo !== "pendente" ? `<button class="btn sec" data-remconta="${id}">Remover conta</button>` : ""}`;
   };
   ui.contaDesenha = desenha; modal(""); desenha();
 }
@@ -305,12 +358,12 @@ function formConta(id) {
 /* ===== render ===== */
 function render() {
   const r = document.getElementById("root");
-  const telas = { config: vConfig, login: vLogin, pendente: vPendente, erro: vErro };
+  const telas = { config: vConfig, login: vLogin, pendente: vPendente, erro: vErro, bloqueado: vBloqueado };
   if (telas[ui.fase]) { r.innerHTML = telas[ui.fase](); return; }
   if (ui.fase !== "pronto") { r.innerHTML = `<div class="loading">Carregando…</div>`; return; }
-  const A = abas(); if (ui.tab !== "perfil" && !A.includes(ui.tab)) ui.tab = A.includes("geral") ? "geral" : A[0];
+  const A = abas(); if (ui.tab !== "perfil" && !(ui.tab === "admin" && ehAdm()) && !A.includes(ui.tab)) ui.tab = A.includes("geral") ? "geral" : (A[0] || "perfil");
   const y = window.scrollY;
-  r.innerHTML = header() + `<main class="wrap ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil }[ui.tab]()}</main>` + nav();
+  r.innerHTML = header() + `<main class="wrap ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil, admin: vAdmin }[ui.tab]()}</main>` + nav();
   if (render.ult === ui.tab) window.scrollTo(0, y); render.ult = ui.tab;
 }
 function toast(t) { const e = document.getElementById("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 2600); }
@@ -322,9 +375,9 @@ async function rodar(p, ok) { // executa no banco e recarrega
   const { data, error } = await p;
   if (error) { toast("Erro: " + (error.message || error)); try { await carregar(); } catch (e) { } render(); return null; }
   if (ok) toast(typeof ok === "function" ? ok(data) : ok);
-  return data ?? true;
+  return data === null || data === undefined || data === "" ? true : data;
 }
-async function recarregarTudo() { try { await carregar(); ui.ultCarga = Date.now(); } catch (e) { } render(); }
+async function recarregarTudo() { try { await carregar(); ui.ultCarga = Date.now(); } catch (e) { console.error("recarregar", e); } render(); }
 
 /* ===== relatórios ===== */
 function txtPresenca() {
@@ -352,10 +405,43 @@ document.addEventListener("click", async e => {
   if (d.recarregar !== undefined) return entrar();
   if (d.fechar !== undefined) return fechar();
   if (d.tab) { ui.tab = d.tab; render(); window.scrollTo(0, 0); if (!ui.sujo && Date.now() - (ui.ultCarga || 0) > 5000) { ui.ultCarga = Date.now(); await recarregarTudo(); } return; }
-  if (d.perfil !== undefined) {
-    ui.tab = "perfil"; render(); window.scrollTo(0, 0);
-    if (EU.adm) { const { data } = await sb.from("rc_contas").select("*").order("criado_em"); if (data) { D.contas = data; render(); } }
+  if (d.perfil !== undefined) { ui.tab = "perfil"; render(); return window.scrollTo(0, 0); }
+  if (d.admin !== undefined) {
+    if (!ehAdm()) return; ui.tab = "admin"; if (D.contas.some(c => c.cargo === "pendente")) { ui.admSub = "contas"; ui.admF = "aguardando"; } render(); window.scrollTo(0, 0);
+    const { data } = await sb.from("rc_contas").select("*").order("criado_em"); if (data) { D.contas = data; render(); }
     return;
+  }
+  if (d.admsub) { ui.admSub = d.admsub; if (d.admsub === "registro") ui.logCarregado = false; render(); return window.scrollTo(0, 0); }
+  if (d.admf) { ui.admF = d.admf; return render(); }
+  if (d.logrec !== undefined) { ui.logCarregado = false; D.log = []; return render(); }
+  if (d.bloq) {
+    const [id, v] = d.bloq.split("|"); const c = D.contas.find(x => x.user_id === id);
+    if (v === "1" && !confirm(`Bloquear ${c.qra}? A pessoa não consegue mais entrar até você desbloquear.`)) return;
+    if (await rodar(sb.rpc("rc_bloquear", { p_user: id, p_bloquear: v === "1" }), v === "1" ? `✓ ${c.qra} bloqueado` : `✓ ${c.qra} desbloqueado`)) await recarregarTudo();
+    return;
+  }
+  if (d.senhaconta) { const c = D.contas.find(x => x.user_id === d.senhaconta); return modal(`<div class="mh"><h2>Redefinir senha</h2>${X}</div><div class="sub">Nova senha para <b>${esc(c.qra)}</b>. Passe para a pessoa e peça para ela trocar depois em "Trocar minha senha".</div><label>Nova senha</label><input id="rS" type="text" autocomplete="off" placeholder="Mínimo 6 caracteres"><button class="btn" data-salvarsenhaconta="${c.user_id}">Redefinir</button>`); }
+  if (d.salvarsenhaconta) { const s = document.getElementById("rS").value.trim(); if (s.length < 6) return toast("A senha precisa ter pelo menos 6 caracteres"); fechar(); await rodar(sb.rpc("rc_redefinir_senha", { p_user: d.salvarsenhaconta, p_senha: s }), "✓ Senha redefinida"); return; }
+  if (d.perm) {
+    const [cg, k] = d.perm.split("|"); ui.acEd = ui.acEd || {};
+    const atual = ui.acEd[cg] || { ...((D.acessos.find(a => a.cargo === cg) || { perms: {} }).perms) };
+    atual[k] = !atual[k]; ui.acEd[cg] = atual; return render();
+  }
+  if (d.salvarac) {
+    const cg = d.salvarac, pm = {}; Object.entries(ui.acEd[cg]).forEach(([k, v]) => { if (v) pm[k] = true; });
+    if (await rodar(sb.rpc("rc_salvar_acessos", { p_cargo: cg, p_perms: pm }), `✓ Acessos de ${CARGO_NOME[cg]} salvos`)) { delete ui.acEd[cg]; await recarregarTudo(); }
+    return;
+  }
+  if (d.backup !== undefined) {
+    b.disabled = true; b.textContent = "Preparando…";
+    try {
+      const tab = ["rc_contas", "rc_acessos", "rc_efetivos", "rc_defm", "rc_presencas", "rc_solicitacoes", "rc_movimentacoes"]; const dados = {};
+      for (const t of tab) dados[t] = await todos(() => sb.from(t).select("*"));
+      const blob = new Blob([JSON.stringify({ sistema: "RPControl 2", gerado_em: new Date().toISOString(), ...dados }, null, 1)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `rpcontrol2-backup-${hoje()}.json`; document.body.appendChild(a); a.click(); a.remove();
+      toast("✓ Backup baixado");
+    } catch (er) { toast("Erro: " + er.message); }
+    b.disabled = false; b.textContent = "Baixar backup"; return;
   }
   if (d.senha !== undefined) return modal(`<div class="mh"><h2>Trocar senha</h2>${X}</div><label>Nova senha</label><input id="nS1" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"><label>Repita a nova senha</label><input id="nS2" type="password" autocomplete="new-password"><button class="btn" data-salvarsenha>Salvar nova senha</button>`);
   if (d.salvarsenha !== undefined) {
@@ -382,7 +468,7 @@ document.addEventListener("click", async e => {
   if (d.ssub) { ui.setSub = d.ssub; render(); return window.scrollTo(0, 0); }
   if (d.setor) { ui.setor = d.setor; ui.sujo = false; return render(); }
   if (d.hora) { ui.hora = +d.hora; ui.sujo = false; return render(); }
-  if (d.pr) { const [id, v] = d.pr.split("|"); if (ui.sel[id] === v) delete ui.sel[id]; else ui.sel[id] = v; ui.sujo = true; return render(); }
+  if (d.pr) { if (!marcaSetor(ui.setor)) return toast("Você não pode marcar presença neste setor"); const [id, v] = d.pr.split("|"); if (ui.sel[id] === v) delete ui.sel[id]; else ui.sel[id] = v; ui.sujo = true; return render(); }
   if (d.todos !== undefined) { doSetor(ui.setor).filter(x => !ferias(x)).forEach(x => ui.sel[x.id] = "p"); ui.sujo = true; return render(); }
   if (d.relpres !== undefined) return relModal("Relatório de presença", txtPresenca());
   if (d.salvarpres !== undefined) {
@@ -439,6 +525,11 @@ document.addEventListener("click", async e => {
   if (d.remconta) { if (!confirm("Remover o acesso desta conta?")) return; fechar(); if (await rodar(sb.rpc("rc_remover_conta", { p_user: d.remconta }), "Acesso removido")) await recarregarTudo(); return; }
   if (d.importar !== undefined) { b.disabled = true; b.textContent = "Importando…"; const r = await rodar(sb.rpc("rc_importar"), x => "✓ " + x); if (r) await recarregarTudo(); else { b.disabled = false; b.textContent = "Importar dados antigos"; } return; }
 });
+document.addEventListener("input", e => {
+  const alvo = { admBusca: "admQ", logBusca: "logQ" }[e.target.id]; if (!alvo) return;
+  ui[alvo] = e.target.value; clearTimeout(ui._bt);
+  ui._bt = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = document.getElementById(e.target.id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (er) { } } }, 250);
+});
 document.addEventListener("change", async e => { if (e.target.id === "pData") { ui.data = e.target.value || hoje(); ui.sujo = false; await carregarDia(); render(); } });
 document.addEventListener("submit", async e => {
   if (e.target.id !== "fLogin") return; e.preventDefault();
@@ -454,7 +545,7 @@ document.addEventListener("submit", async e => {
   } else {
     err.textContent = "Entrando…";
     const { error } = await sb.auth.signInWithPassword({ email, password: senha });
-    if (error) return falha(/invalid login/i.test(error.message) ? "Usuário/e-mail ou senha incorretos." : /confirm/i.test(error.message) ? "Confirme o seu e-mail pelo link enviado antes de entrar." : error.message);
+    if (error) return falha(/banned/i.test(error.message) ? "Esta conta está bloqueada. Fale com o Administrador." : /invalid login/i.test(error.message) ? "Usuário/e-mail ou senha incorretos." : /confirm/i.test(error.message) ? "Confirme o seu e-mail pelo link enviado antes de entrar." : error.message);
   }
   ui.erroLogin = ""; entrar();
 });
@@ -467,7 +558,7 @@ async function entrar() {
     if (!session) { ui.fase = "login"; return render(); }
     await carregar();
     if (!EU) { const m = session.user.user_metadata || {}; const r = await sb.rpc("rc_registrar", { p_qra: m.qra || String(session.user.email).split("@")[0], p_dc: m.dc || "" }); if (r.error) throw r.error; await carregar(); }
-    ui.fase = EU.cargo === "pendente" ? "pendente" : "pronto"; render();
+    ui.fase = EU.bloqueado ? "bloqueado" : EU.cargo === "pendente" ? "pendente" : "pronto"; render();
   } catch (er) { ui.fase = "erro"; ui.erro = er.message || String(er); render(); }
 }
 async function boot() {

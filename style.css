@@ -125,3 +125,14 @@ nav button{position:relative}
 .conta:first-of-type{margin-top:0}
 .efbtn{all:unset;display:block;cursor:pointer}
 .status-linha{font-size:11px;margin-top:3px}
+/* Administração */
+.ico.adm{position:relative;border-color:#c9a54a66}.ico.adm svg{stroke:var(--acc2)}.ico.adm.on{background:#c9a54a1c;border-color:var(--acc)}
+.ico.adm .nb{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;border-radius:9px;background:#d9705f;color:#fff;font:700 10px/18px "Inter";padding:0 5px;text-align:center}
+.seg4 button{font-size:12px;padding:0 2px}.seg .cnt{display:inline-block;min-width:17px;padding:0 4px;border-radius:9px;background:#d9705f;color:#fff;font-size:10px;line-height:17px;margin-left:2px}
+.conta .who span{display:block}.conta.bloq .who b{color:var(--mut);text-decoration:line-through}
+.conta .acoes{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}.conta .acoes .btn{flex:1;margin:0;min-width:84px}
+.tgl{display:flex;align-items:center;gap:12px;width:100%;border:0;border-top:1px solid var(--line);background:none;padding:11px 0;text-align:left;color:var(--txt)}
+.tgl b{display:block;font-size:14px;font-weight:600}.tgl small{display:block;font-size:12px;color:var(--mut);margin-top:1px}
+.tgl .sw{flex:none;width:40px;height:24px;border-radius:12px;background:var(--line);position:relative;transition:.15s}
+.tgl .sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--mut);transition:.15s}
+.tgl.on .sw{background:#c9a54a55}.tgl.on .sw::after{left:19px;background:var(--acc2)}

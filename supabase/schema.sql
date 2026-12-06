@@ -33,6 +33,37 @@ create table if not exists public.rc_contas (
   criado_em timestamptz not null default now()
 );
 
+alter table public.rc_contas add column if not exists bloqueado boolean not null default false;
+
+-- Acessos de cada cargo (o Administrador muda na área de Administração).
+-- Abas: defm, setores, mov, sol, geral.
+-- Capacidades: todos_setores (ver a base toda), presenca_todos (marcar presença em qualquer setor),
+--              setorizar (setorizar e transferir), editar_efetivos (cadastrar/editar/tirar efetivos).
+-- O Comando sempre vê e marca presença no PRÓPRIO setor. O Administrador pode tudo.
+create table if not exists public.rc_acessos (
+  cargo text primary key check (cargo in ('defm','cmd','tengen','celgen','adjunto','federal')),
+  perms jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz not null default now()
+);
+insert into public.rc_acessos (cargo, perms) values
+  ('defm',    '{"defm":true}'),
+  ('cmd',     '{"setores":true,"sol":true}'),
+  ('tengen',  '{"defm":true,"setores":true,"mov":true,"sol":true,"geral":true,"todos_setores":true,"presenca_todos":true,"setorizar":true}'),
+  ('celgen',  '{"sol":true,"geral":true,"todos_setores":true}'),
+  ('adjunto', '{"sol":true,"geral":true,"todos_setores":true}'),
+  ('federal', '{"defm":true,"setores":true,"mov":true,"sol":true,"geral":true,"todos_setores":true,"presenca_todos":true,"setorizar":true}')
+on conflict (cargo) do nothing;
+
+-- Registro de atividades (só o Administrador lê)
+create table if not exists public.rc_log (
+  id      bigserial primary key,
+  quando  timestamptz not null default now(),
+  quem    text not null default '',
+  acao    text not null,
+  detalhe text not null default ''
+);
+create index if not exists rc_log_quando_idx on public.rc_log (quando desc);
+
 -- Migração: cargo "adm" (administrador, sem patente)
 do $$ begin
   alter table public.rc_contas drop constraint if exists rc_contas_cargo_check;
@@ -46,27 +77,47 @@ language sql stable security definer set search_path = public as $$
 $$;
 create or replace function public.rc_cargo() returns text
 language sql stable security definer set search_path = public as $$
-  select coalesce((select cargo from public.rc_contas where user_id = auth.uid()), 'nenhum');
+  select coalesce((select case when bloqueado then 'bloqueado' else cargo end from public.rc_contas where user_id = auth.uid()), 'nenhum');
 $$;
 create or replace function public.rc_adm() returns boolean
 language sql stable security definer set search_path = public as $$
-  select coalesce((select adm from public.rc_contas where user_id = auth.uid()), false);
+  select coalesce((select (adm or cargo = 'adm') and not bloqueado from public.rc_contas where user_id = auth.uid()), false);
 $$;
--- Tenente General para cima (ou ADM): enxerga a base toda
+-- Pode usar uma aba/capacidade? (lê a tabela de acessos do cargo)
+create or replace function public.rc_pode(p_chave text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select case when c.bloqueado then false
+                               when c.adm or c.cargo = 'adm' then true
+                               else coalesce((a.perms ->> p_chave)::boolean, false) end
+                     from public.rc_contas c left join public.rc_acessos a on a.cargo = c.cargo
+                    where c.user_id = auth.uid()), false);
+$$;
+-- Enxerga a base toda (todos os setores)
 create or replace function public.rc_alto() returns boolean
 language sql stable security definer set search_path = public as $$
-  select coalesce((select adm or cargo in ('adm','tengen','celgen','adjunto','federal')
-                   from public.rc_contas where user_id = auth.uid()), false);
+  select public.rc_pode('todos_setores');
 $$;
--- Pode ver/mexer no setor: alto comando, ou comando daquele setor
+-- Pode ver o setor: quem vê a base toda, ou o comando daquele setor
 create or replace function public.rc_ve_setor(p_setor text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.rc_alto() or coalesce((select cargo = 'cmd' and setor = p_setor
+  select public.rc_alto() or coalesce((select cargo = 'cmd' and setor = p_setor and not bloqueado
+                   from public.rc_contas where user_id = auth.uid()), false);
+$$;
+-- Pode marcar presença no setor: o comando dele, ou quem tem "presenca_todos"
+create or replace function public.rc_marca_setor(p_setor text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.rc_pode('presenca_todos') or coalesce((select cargo = 'cmd' and setor = p_setor and not bloqueado
                    from public.rc_contas where user_id = auth.uid()), false);
 $$;
 create or replace function public.rc_ve_defm() returns boolean
 language sql stable security definer set search_path = public as $$
-  select public.rc_alto() or public.rc_cargo() = 'defm';
+  select public.rc_pode('defm');
+$$;
+-- Anota no registro de atividades (uso interno das funções)
+create or replace function public.rc_anotar(p_acao text, p_detalhe text) returns void
+language sql security definer set search_path = public as $$
+  insert into public.rc_log (quem, acao, detalhe)
+  values (coalesce((select qra from public.rc_contas where user_id = auth.uid()), 'sistema'), p_acao, coalesce(p_detalhe, ''));
 $$;
 
 -- Chamada logo após criar a conta. A primeira conta vira ADM / Tenente General.
@@ -102,6 +153,9 @@ begin
          setor  = case when p_cargo = 'cmd' then p_setor end,
          adm    = coalesce(p_adm, false)
    where user_id = p_user;
+  perform rc_anotar('Definiu cargo', (select qra from rc_contas where user_id = p_user) || ' → ' || case p_cargo when 'adm' then 'Administrador' when 'defm' then 'DEFM' when 'cmd' then 'Comando' when 'tengen' then 'Tenente General'
+          when 'celgen' then 'Coronel General' when 'adjunto' then 'General Adjunto' when 'federal' then 'Federal' else p_cargo end
+          || coalesce(' ' || p_funcao, '') || coalesce(' · ' || p_setor, '') || case when coalesce(p_adm,false) then ' · ADM' else '' end);
 end $$;
 
 create or replace function public.rc_remover_conta(p_user uuid) returns void
@@ -109,7 +163,44 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not rc_adm() then raise exception 'Só o ADM.'; end if;
   if p_user = auth.uid() then raise exception 'Você não pode remover a própria conta.'; end if;
+  perform rc_anotar('Removeu conta', (select qra from rc_contas where user_id = p_user));
   delete from rc_contas where user_id = p_user;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Administração: bloquear, redefinir senha, salvar acessos
+-- ---------------------------------------------------------------------
+create or replace function public.rc_bloquear(p_user uuid, p_bloquear boolean) returns void
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  if not rc_adm() then raise exception 'Só o Administrador.'; end if;
+  if p_user = auth.uid() then raise exception 'Você não pode bloquear a própria conta.'; end if;
+  update public.rc_contas set bloqueado = p_bloquear where user_id = p_user;
+  -- impede também o login (quando a coluna existe no Supabase)
+  if exists (select 1 from information_schema.columns where table_schema = 'auth' and table_name = 'users' and column_name = 'banned_until') then
+    execute 'update auth.users set banned_until = $1 where id = $2'
+      using (case when p_bloquear then 'infinity'::timestamptz else null end), p_user;
+  end if;
+  perform rc_anotar(case when p_bloquear then 'Bloqueou conta' else 'Desbloqueou conta' end, (select qra from public.rc_contas where user_id = p_user));
+end $$;
+
+create or replace function public.rc_redefinir_senha(p_user uuid, p_senha text) returns void
+language plpgsql security definer set search_path = public, extensions, auth as $$
+begin
+  if not rc_adm() then raise exception 'Só o Administrador.'; end if;
+  if length(coalesce(p_senha,'')) < 6 then raise exception 'A senha precisa ter pelo menos 6 caracteres.'; end if;
+  update auth.users set encrypted_password = crypt(p_senha, gen_salt('bf')), updated_at = now() where id = p_user;
+  perform rc_anotar('Redefiniu senha', (select qra from public.rc_contas where user_id = p_user));
+end $$;
+
+create or replace function public.rc_salvar_acessos(p_cargo text, p_perms jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not rc_adm() then raise exception 'Só o Administrador.'; end if;
+  insert into rc_acessos (cargo, perms, atualizado_em) values (p_cargo, p_perms, now())
+  on conflict (cargo) do update set perms = excluded.perms, atualizado_em = now();
+  perform rc_anotar('Mudou acessos', case p_cargo when 'defm' then 'DEFM' when 'cmd' then 'Comando' when 'tengen' then 'Tenente General'
+          when 'celgen' then 'Coronel General' when 'adjunto' then 'General Adjunto' when 'federal' then 'Federal' else p_cargo end);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -198,13 +289,14 @@ create or replace function public.rc_setorizar(p_defm uuid, p_setor text) return
 language plpgsql security definer set search_path = public as $$
 declare d rc_defm; eu rc_contas := rc_eu();
 begin
-  if not rc_alto() then raise exception 'Sem permissão.'; end if;
+  if not rc_pode('setorizar') then raise exception 'Sem permissão.'; end if;
   if p_setor not in ('Sul','Norte','Leste','Centro') then raise exception 'Setor inválido.'; end if;
   select * into d from rc_defm where id = p_defm for update;
   if not found or d.setorizado then raise exception 'Efetivo não está aguardando setorização.'; end if;
   insert into rc_efetivos (qra, dc, patente, setor, origem) values (d.qra, d.dc, 0, p_setor, 'defm');
   update rc_defm set setorizado = true, setor_destino = p_setor, setorizado_em = now() where id = p_defm;
   insert into rc_movimentacoes (tipo, efetivo_nome, de, para, por_nome) values ('setor', d.qra, 'DEFM', p_setor, eu.qra);
+  perform rc_anotar('Setorizou', d.qra || ' → Setor ' || p_setor);
 end $$;
 
 -- Transferir um efetivo de setor
@@ -212,7 +304,7 @@ create or replace function public.rc_transferir(p_efetivo uuid, p_setor text, p_
 language plpgsql security definer set search_path = public as $$
 declare e rc_efetivos; eu rc_contas := rc_eu();
 begin
-  if not rc_alto() then raise exception 'Sem permissão.'; end if;
+  if not rc_pode('setorizar') then raise exception 'Sem permissão.'; end if;
   if p_setor not in ('Sul','Norte','Leste','Centro') then raise exception 'Setor inválido.'; end if;
   select * into e from rc_efetivos where id = p_efetivo for update;
   if not found then raise exception 'Efetivo não encontrado.'; end if;
@@ -220,6 +312,7 @@ begin
   update rc_efetivos set setor = p_setor, funcao = null where id = p_efetivo;
   insert into rc_movimentacoes (tipo, efetivo_nome, de, para, motivo, por_nome)
   values ('transf', e.qra, e.setor, p_setor, trim(coalesce(p_motivo,'')), eu.qra);
+  perform rc_anotar('Transferiu', e.qra || ': ' || e.setor || ' → ' || p_setor);
 end $$;
 
 -- Caminho de cada tipo de solicitação (a última etapa decide)
@@ -239,7 +332,7 @@ create or replace function public.rc_solicitar(p_tipo text, p_efetivo uuid, p_pa
 language plpgsql security definer set search_path = public as $$
 declare e rc_efetivos; eu rc_contas := rc_eu(); novo uuid; m text := trim(coalesce(p_motivo,''));
 begin
-  if eu.user_id is null then raise exception 'Entre primeiro.'; end if;
+  if eu.user_id is null or eu.bloqueado then raise exception 'Sem acesso.'; end if;
   select * into e from rc_efetivos where id = p_efetivo and ativo;
   if not found then raise exception 'Efetivo não encontrado.'; end if;
   if not ((eu.cargo = 'cmd' and eu.setor = e.setor) or rc_alto()) then raise exception 'Você só pode pedir para o seu setor.'; end if;
@@ -252,6 +345,7 @@ begin
           case when p_tipo = 'farda' then e.patente end, case when p_tipo = 'farda' then p_para end,
           case when p_tipo = 'ferias' then p_dias end, m, (rc_fluxo(p_tipo))[1], auth.uid(), eu.qra)
   returning id into novo;
+  perform rc_anotar('Pediu ' || case p_tipo when 'farda' then 'subida de farda' when 'punicao' then 'punição' else 'férias' end, e.qra || ' · Setor ' || e.setor);
   return novo;
 end $$;
 
@@ -262,13 +356,15 @@ declare s rc_solicitacoes; eu rc_contas := rc_eu(); f text[]; pos int; prox text
 begin
   select * into s from rc_solicitacoes where id = p_id for update;
   if not found or s.status <> 'pend' then raise exception 'Solicitação não está pendente.'; end if;
-  if not (eu.cargo = rc_cargo_da_etapa(s.etapa) or eu.cargo = 'federal' or eu.adm) then raise exception 'Esta solicitação não está com você.'; end if;
+  if eu.user_id is null or eu.bloqueado then raise exception 'Sem acesso.'; end if;
+  if not (eu.cargo = rc_cargo_da_etapa(s.etapa) or eu.cargo in ('federal','adm') or eu.adm) then raise exception 'Esta solicitação não está com você.'; end if;
   f := rc_fluxo(s.tipo); pos := array_position(f, s.etapa); prox := f[pos + 1];
   nome_etapa := case s.etapa when 'ten' then 'Tenente' when 'cel' then 'Coronel' else 'Adjunto' end;
   if p_acao = 'fwd' then
     if prox is null then raise exception 'Esta é a última etapa: aprove ou recuse.'; end if;
     update rc_solicitacoes set etapa = prox,
       trilha = trilha || jsonb_build_array(jsonb_build_array(nome_etapa, eu.qra, 'repassou', now())) where id = p_id;
+    perform rc_anotar('Repassou solicitação', s.tipo || ' · ' || s.efetivo_nome);
     return 'repassada';
   elsif p_acao in ('ok','rec') then
     if p_acao = 'ok' and prox is not null then raise exception 'Repasse para a próxima etapa.'; end if;
@@ -279,6 +375,7 @@ begin
       insert into rc_movimentacoes (tipo, efetivo_nome, de, para, por_nome)
       values ('farda', s.efetivo_nome, s.de_patente::text, s.para_patente::text, eu.qra);
     end if;
+    perform rc_anotar(case when p_acao = 'ok' then 'Aprovou solicitação' else 'Recusou solicitação' end, s.tipo || ' · ' || s.efetivo_nome);
     return p_acao;
   end if;
   raise exception 'Ação inválida.';
@@ -339,8 +436,40 @@ begin
       on conflict do nothing $q$;
     get diagnostics x = row_count; n_pres := n_pres + x;
   end if;
+  perform rc_anotar('Importou dados antigos', format('%s efetivos, %s DEFM, %s presenças', n_ef, n_defm, n_pres));
   return format('%s efetivos, %s na DEFM e %s presenças importados.', n_ef, n_defm, n_pres);
 end $$;
+
+-- ---------------------------------------------------------------------
+-- Registro automático de mudanças em efetivos e DEFM
+-- ---------------------------------------------------------------------
+create or replace function public.rc_log_efetivo() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then perform rc_anotar('Cadastrou efetivo', new.qra || ' · Setor ' || new.setor);
+  elsif tg_op = 'DELETE' then perform rc_anotar('Apagou efetivo', old.qra);
+  elsif old.ativo and not new.ativo then perform rc_anotar('Tirou do setor', new.qra || ' · Setor ' || new.setor);
+  elsif old.patente <> new.patente or coalesce(old.funcao,'') <> coalesce(new.funcao,'') or old.qra <> new.qra or old.dc <> new.dc then
+    perform rc_anotar('Editou efetivo', new.qra);
+  end if;
+  return null;
+end $$;
+drop trigger if exists rc_efetivos_log on public.rc_efetivos;
+create trigger rc_efetivos_log after insert or update or delete on public.rc_efetivos
+  for each row when (pg_trigger_depth() < 2) execute function public.rc_log_efetivo();
+
+create or replace function public.rc_log_defm() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then perform rc_anotar('DEFM: cadastrou', new.qra);
+  elsif tg_op = 'DELETE' then perform rc_anotar('DEFM: apagou', old.qra);
+  elsif old.nivel <> new.nivel and not new.setorizado then perform rc_anotar('DEFM: mudou nível', new.qra || ' → ' || case new.nivel when 'ini' then 'Iniciante' when 'ava' then 'Avançado' else 'Setorizar' end);
+  end if;
+  return null;
+end $$;
+drop trigger if exists rc_defm_log on public.rc_defm;
+create trigger rc_defm_log after insert or update or delete on public.rc_defm
+  for each row execute function public.rc_log_defm();
 
 -- ---------------------------------------------------------------------
 -- Segurança (RLS)
@@ -351,6 +480,12 @@ alter table public.rc_defm          enable row level security;
 alter table public.rc_presencas     enable row level security;
 alter table public.rc_solicitacoes  enable row level security;
 alter table public.rc_movimentacoes enable row level security;
+alter table public.rc_acessos       enable row level security;
+alter table public.rc_log           enable row level security;
+drop policy if exists rc_acessos_ler on public.rc_acessos;
+create policy rc_acessos_ler on public.rc_acessos for select to authenticated using (true);
+drop policy if exists rc_log_ler on public.rc_log;
+create policy rc_log_ler on public.rc_log for select to authenticated using (public.rc_adm());
 
 drop policy if exists rc_contas_ler on public.rc_contas;
 create policy rc_contas_ler on public.rc_contas for select to authenticated using (user_id = auth.uid() or public.rc_adm());
@@ -358,35 +493,45 @@ create policy rc_contas_ler on public.rc_contas for select to authenticated usin
 drop policy if exists rc_efetivos_ler on public.rc_efetivos;
 create policy rc_efetivos_ler on public.rc_efetivos for select to authenticated using (public.rc_ve_setor(setor));
 drop policy if exists rc_efetivos_criar on public.rc_efetivos;
-create policy rc_efetivos_criar on public.rc_efetivos for insert to authenticated with check (public.rc_alto());
+create policy rc_efetivos_criar on public.rc_efetivos for insert to authenticated with check (public.rc_pode('editar_efetivos'));
 drop policy if exists rc_efetivos_editar on public.rc_efetivos;
-create policy rc_efetivos_editar on public.rc_efetivos for update to authenticated using (public.rc_alto()) with check (public.rc_alto());
+create policy rc_efetivos_editar on public.rc_efetivos for update to authenticated using (public.rc_pode('editar_efetivos')) with check (public.rc_pode('editar_efetivos'));
 drop policy if exists rc_efetivos_apagar on public.rc_efetivos;
-create policy rc_efetivos_apagar on public.rc_efetivos for delete to authenticated using (public.rc_alto());
+create policy rc_efetivos_apagar on public.rc_efetivos for delete to authenticated using (public.rc_pode('editar_efetivos'));
 
 drop policy if exists rc_defm_tudo on public.rc_defm;
 create policy rc_defm_tudo on public.rc_defm for all to authenticated using (public.rc_ve_defm()) with check (public.rc_ve_defm());
 
 drop policy if exists rc_presencas_tudo on public.rc_presencas;
-create policy rc_presencas_tudo on public.rc_presencas for all to authenticated
-  using (public.rc_ve_setor(setor)) with check (public.rc_ve_setor(setor));
+drop policy if exists rc_presencas_ler on public.rc_presencas;
+create policy rc_presencas_ler on public.rc_presencas for select to authenticated using (public.rc_ve_setor(setor));
+drop policy if exists rc_presencas_criar on public.rc_presencas;
+create policy rc_presencas_criar on public.rc_presencas for insert to authenticated with check (public.rc_marca_setor(setor));
+drop policy if exists rc_presencas_editar on public.rc_presencas;
+create policy rc_presencas_editar on public.rc_presencas for update to authenticated using (public.rc_marca_setor(setor)) with check (public.rc_marca_setor(setor));
+drop policy if exists rc_presencas_apagar on public.rc_presencas;
+create policy rc_presencas_apagar on public.rc_presencas for delete to authenticated using (public.rc_marca_setor(setor));
 
 drop policy if exists rc_solicitacoes_ler on public.rc_solicitacoes;
-create policy rc_solicitacoes_ler on public.rc_solicitacoes for select to authenticated using (public.rc_ve_setor(setor));
+create policy rc_solicitacoes_ler on public.rc_solicitacoes for select to authenticated using (public.rc_ve_setor(setor) or public.rc_pode('sol'));
 
 drop policy if exists rc_movimentacoes_ler on public.rc_movimentacoes;
-create policy rc_movimentacoes_ler on public.rc_movimentacoes for select to authenticated using (public.rc_alto());
+create policy rc_movimentacoes_ler on public.rc_movimentacoes for select to authenticated using (public.rc_pode('mov') or public.rc_pode('geral'));
 
-grant select on public.rc_contas, public.rc_solicitacoes, public.rc_movimentacoes to authenticated;
+grant select on public.rc_contas, public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log to authenticated;
 grant select, insert, update, delete on public.rc_efetivos, public.rc_defm, public.rc_presencas to authenticated;
 revoke all on public.rc_contas, public.rc_efetivos, public.rc_defm, public.rc_presencas,
-              public.rc_solicitacoes, public.rc_movimentacoes from anon;
+              public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log from anon;
+revoke all on function public.rc_anotar(text,text) from public, anon, authenticated;
 
 revoke all on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
-  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar() from public, anon;
+  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(),
+  public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb) from public, anon;
 grant execute on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
   public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(),
-  public.rc_eu(), public.rc_cargo(), public.rc_adm(), public.rc_alto(), public.rc_ve_setor(text), public.rc_ve_defm()
+  public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
+  public.rc_eu(), public.rc_cargo(), public.rc_adm(), public.rc_alto(), public.rc_ve_setor(text), public.rc_ve_defm(),
+  public.rc_pode(text), public.rc_marca_setor(text)
   to authenticated;
