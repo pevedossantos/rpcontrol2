@@ -441,6 +441,40 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- DEFM: importar efetivos de uma planilha (Excel)
+-- Recebe uma lista [{qra, dc, nivel, entrada, recrutado_por, obs}, ...].
+-- Quem já está na DEFM ou num setor (mesmo DC ou mesmo QRA) é ignorado.
+-- ---------------------------------------------------------------------
+create or replace function public.rc_defm_importar(p_linhas jsonb) returns text
+language plpgsql security definer set search_path = public as $$
+declare r jsonb; n_ok int := 0; n_dup int := 0; n_inv int := 0;
+        v_qra text; v_dc text; v_niv text; v_ent date;
+begin
+  if not rc_pode('defm') then raise exception 'Sem permissão.'; end if;
+  if jsonb_typeof(p_linhas) <> 'array' then raise exception 'Planilha inválida.'; end if;
+  if jsonb_array_length(p_linhas) > 2000 then raise exception 'Máximo de 2000 linhas por vez.'; end if;
+  perform set_config('rc.sem_log', '1', true);
+  for r in select * from jsonb_array_elements(p_linhas) loop
+    v_qra := left(trim(coalesce(r->>'qra', '')), 60);
+    v_dc  := left(trim(coalesce(r->>'dc', '')), 60);
+    if v_qra = '' then n_inv := n_inv + 1; continue; end if;
+    if exists (select 1 from rc_defm where lower(qra) = lower(v_qra) or (v_dc <> '' and lower(dc) = lower(v_dc)))
+       or exists (select 1 from rc_efetivos where ativo and (lower(qra) = lower(v_qra) or (v_dc <> '' and lower(dc) = lower(v_dc)))) then
+      n_dup := n_dup + 1; continue;
+    end if;
+    v_niv := case when r->>'nivel' in ('ini','ava','set') then r->>'nivel' else 'ini' end;
+    begin v_ent := nullif(r->>'entrada', '')::date; exception when others then v_ent := null; end;
+    insert into rc_defm (qra, dc, nivel, entrada, recrutado_por, obs)
+    values (v_qra, v_dc, v_niv, coalesce(v_ent, current_date),
+            left(trim(coalesce(r->>'recrutado_por', '')), 60), left(trim(coalesce(r->>'obs', '')), 300));
+    n_ok := n_ok + 1;
+  end loop;
+  perform set_config('rc.sem_log', '', true);
+  perform rc_anotar('DEFM: importou planilha', format('%s novos · %s já existiam · %s sem QRA', n_ok, n_dup, n_inv));
+  return format('%s importados · %s já estavam no sistema · %s linhas sem QRA', n_ok, n_dup, n_inv);
+end $$;
+
+-- ---------------------------------------------------------------------
 -- Registro automático de mudanças em efetivos e DEFM
 -- ---------------------------------------------------------------------
 create or replace function public.rc_log_efetivo() returns trigger
@@ -461,6 +495,7 @@ create trigger rc_efetivos_log after insert or update or delete on public.rc_efe
 create or replace function public.rc_log_defm() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  if coalesce(current_setting('rc.sem_log', true), '') = '1' then return null; end if;
   if tg_op = 'INSERT' then perform rc_anotar('DEFM: cadastrou', new.qra);
   elsif tg_op = 'DELETE' then perform rc_anotar('DEFM: apagou', old.qra);
   elsif old.nivel <> new.nivel and not new.setorizado then perform rc_anotar('DEFM: mudou nível', new.qra || ' → ' || case new.nivel when 'ini' then 'Iniciante' when 'ava' then 'Avançado' else 'Setorizar' end);
@@ -526,11 +561,11 @@ revoke all on function public.rc_anotar(text,text) from public, anon, authentica
 
 revoke all on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
-  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(),
+  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
   public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb) from public, anon;
 grant execute on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
-  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(),
+  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
   public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
   public.rc_eu(), public.rc_cargo(), public.rc_adm(), public.rc_alto(), public.rc_ve_setor(text), public.rc_ve_defm(),
   public.rc_pode(text), public.rc_marca_setor(text)

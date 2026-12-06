@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "4";
+const VERSAO = "5";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -80,7 +80,7 @@ const doSetor = s => D.efetivos.filter(e => e.setor === s);
 function carregarSel() { const k = ui.data + "|" + ui.hora + "|" + ui.setor; if (ui.chave === k && ui.sujo) return; ui.chave = k; ui.sel = {}; D.pres.filter(p => p.data === ui.data && p.hora === ui.hora && p.setor === ui.setor).forEach(p => ui.sel[p.efetivo_id] = p.status); ui.sujo = false; }
 
 /* ===== ícones ===== */
-const I = {
+const I = { planilha: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
   defm: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="M6 9.5V15c0 1.7 2.7 3 6 3s6-1.3 6-3V9.5"/><path d="M21 7.5V13"/>',
   setores: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
   mov: '<path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/>',
@@ -132,6 +132,7 @@ function vDefm() {
   const lista = ativos.filter(d => !ui.defmF || d.nivel === ui.defmF).sort((a, b) => "setavaini".indexOf(a.nivel) - "setavaini".indexOf(b.nivel) || a.qra.localeCompare(b.qra));
   let h = `<div class="card"><div class="hrow"><h2>DEFM · Efetivos em formação</h2><button class="btn sm" data-novodefm>${svg("mais")}Cadastrar</button></div>
   <div class="grid4">${[["", "Todos", ativos.length], ["ini", "Iniciante", c("ini")], ["ava", "Avançado", c("ava")], ["set", "Setorizar", c("set")]].map(([k, n, v]) => `<button class="chip ${ui.defmF === k ? "on" : ""}" data-defmf="${k}"><b style="font-size:17px">${v}</b><small>${n}</small></button>`).join("")}</div></div>
+  <button class="btn sec" style="margin:0 0 12px" data-impdefm>${svg("planilha")}Importar planilha do Excel</button>
   ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}<div class="card">`;
   if (!lista.length) h += `<div class="sub" style="text-align:center;padding:16px">${ativos.length ? "Nenhum efetivo neste filtro." : "Nenhum efetivo cadastrado. Toque em Cadastrar."}</div>`;
   lista.forEach(d => {
@@ -141,6 +142,100 @@ function vDefm() {
   });
   return h + `</div>`;
 }
+/* ===== Importar planilha (Excel .xlsx ou .csv) — leitura feita aqui no navegador ===== */
+async function lerZip(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf); let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66000); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error("Arquivo não é um Excel (.xlsx) válido");
+  const n = v.getUint16(e + 10, true); let p = v.getUint32(e + 16, true); const arqs = {}; const td = new TextDecoder();
+  for (let k = 0; k < n; k++) {
+    if (v.getUint32(p, true) !== 0x02014b50) break;
+    const met = v.getUint16(p + 10, true), tam = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), off = v.getUint32(p + 42, true);
+    arqs[td.decode(u8.subarray(p + 46, p + 46 + nl))] = { met, tam, off }; p += 46 + nl + xl + cl;
+  }
+  return async nome => {
+    const a = arqs[nome]; if (!a) return null;
+    const ini = a.off + 30 + v.getUint16(a.off + 26, true) + v.getUint16(a.off + 28, true), dados = u8.subarray(ini, ini + a.tam);
+    if (a.met === 0) return td.decode(dados);
+    if (a.met !== 8) throw new Error("Compressão não suportada");
+    return await new Response(new Blob([dados]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+  };
+}
+async function lerXlsx(buf) {
+  const ler = await lerZip(buf), xml = s => new DOMParser().parseFromString(s, "application/xml");
+  const txt = (el, tag) => [...el.getElementsByTagName(tag)].map(t => t.textContent).join("");
+  let caminho = "xl/worksheets/sheet1.xml";
+  try { // primeira aba da pasta de trabalho
+    const wb = xml(await ler("xl/workbook.xml")), rels = xml(await ler("xl/_rels/workbook.xml.rels"));
+    const s1 = wb.getElementsByTagName("sheet")[0], rid = s1.getAttribute("r:id") || s1.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+    const alvo = [...rels.getElementsByTagName("Relationship")].find(r => r.getAttribute("Id") === rid).getAttribute("Target");
+    caminho = alvo.startsWith("/") ? alvo.slice(1) : "xl/" + alvo.replace(/^\.\//, "");
+  } catch (er) { }
+  const ss = await ler("xl/sharedStrings.xml"); const comp = ss ? [...xml(ss).getElementsByTagName("si")].map(si => txt(si, "t")) : [];
+  const folha = await ler(caminho); if (!folha) throw new Error("Não achei a primeira aba da planilha");
+  const col = r => { let n = 0; for (const ch of r.replace(/\d+/g, "")) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  return [...xml(folha).getElementsByTagName("row")].map(row => {
+    const lin = [];
+    [...row.getElementsByTagName("c")].forEach((c, i) => {
+      const t = c.getAttribute("t"), vEl = c.getElementsByTagName("v")[0]; let val = vEl ? vEl.textContent : "";
+      if (t === "s") val = comp[+val] ?? ""; else if (t === "inlineStr") val = txt(c, "t"); else if (t === "b") val = val === "1" ? "Sim" : "Não";
+      else if (!t || t === "n") val = val === "" ? "" : Number(val);
+      lin[c.getAttribute("r") ? col(c.getAttribute("r")) : i] = val;
+    });
+    return Array.from(lin, x => x ?? "");
+  });
+}
+function lerCsv(texto) {
+  texto = texto.replace(/^\uFEFF/, ""); const sep = (texto.split("\n")[0].match(/;/g) || []).length >= (texto.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  const linhas = []; let lin = [], cel = "", asp = false;
+  for (let i = 0; i < texto.length; i++) {
+    const ch = texto[i];
+    if (asp) { if (ch === '"' && texto[i + 1] === '"') { cel += '"'; i++; } else if (ch === '"') asp = false; else cel += ch; }
+    else if (ch === '"') asp = true; else if (ch === sep) { lin.push(cel); cel = ""; }
+    else if (ch === "\n" || ch === "\r") { if (ch === "\r" && texto[i + 1] === "\n") i++; lin.push(cel); linhas.push(lin); lin = []; cel = ""; }
+    else cel += ch;
+  }
+  if (cel || lin.length) { lin.push(cel); linhas.push(lin); }
+  return linhas;
+}
+const CAMPOS_PLAN = { qra: ["qra", "nome", "nick", "efetivo", "personagem", "nome do efetivo"], dc: ["dc", "discord", "id discord", "id do discord", "id", "user"], nivel: ["nivel", "fase", "etapa", "status"], entrada: ["entrada", "data", "data de entrada", "admissao", "data entrada"], recrutado_por: ["recrutado por", "recrutador", "recrutou", "instrutor", "responsavel"], obs: ["obs", "observacao", "observacoes", "anotacao", "anotacoes"] };
+function dataPlan(v) {
+  if (typeof v === "number" && v > 20000 && v < 80000) { const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return d.toISOString().slice(0, 10); }
+  const s = String(v || "").trim(); let m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
+  if (m) { const a = m[3].length === 2 ? "20" + m[3] : m[3]; return `${a}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; }
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : "";
+}
+function nivelPlan(v) { const s = slug(v); return !s ? "" : /^(set|pront)/.test(s) ? "set" : /^ava/.test(s) ? "ava" : /^ini/.test(s) ? "ini" : ""; }
+function montarPlan(linhas) {
+  linhas = linhas.filter(l => l.some(c => String(c).trim() !== ""));
+  if (!linhas.length) throw new Error("A planilha está vazia");
+  const cab = linhas[0].map(c => slug(c).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim()); const mapa = {};
+  Object.entries(CAMPOS_PLAN).forEach(([k, nomes]) => { const i = cab.findIndex((c, j) => nomes.includes(c) && !Object.values(mapa).includes(j)); if (i >= 0) mapa[k] = i; });
+  let dados = linhas.slice(1);
+  if (mapa.qra === undefined) { ["qra", "dc", "nivel", "entrada", "recrutado_por", "obs"].forEach((k, i) => mapa[k] = i); dados = linhas; } // sem cabeçalho: ordem do modelo
+  const pega = (l, k) => mapa[k] === undefined ? "" : l[mapa[k]] ?? "";
+  return { mapa, cabecalho: dados !== linhas, itens: dados.map(l => ({ qra: String(pega(l, "qra")).trim(), dc: String(pega(l, "dc")).trim(), nivel: nivelPlan(pega(l, "nivel")), entrada: dataPlan(pega(l, "entrada")), recrutado_por: String(pega(l, "recrutado_por")).trim(), obs: String(pega(l, "obs")).trim() })) };
+}
+function previaPlan() {
+  const P = ui.plan, ja = new Set(), jaDc = new Set(); D.defm.forEach(d => { ja.add(slug(d.qra)); if (d.dc) jaDc.add(slug(d.dc)); });
+  const novos = [], rep = [], sem = [];
+  P.itens.forEach(it => { if (!it.qra) return sem.push(it); if (ja.has(slug(it.qra)) || (it.dc && jaDc.has(slug(it.dc)))) return rep.push(it); ja.add(slug(it.qra)); if (it.dc) jaDc.add(slug(it.dc)); novos.push(it); });
+  P.novos = novos;
+  const nomes = { qra: "QRA", dc: "DC", nivel: "Nível", entrada: "Entrada", recrutado_por: "Recrutado por", obs: "Obs" };
+  const achou = Object.keys(nomes).filter(k => P.mapa[k] !== undefined);
+  document.getElementById("sheet").innerHTML = `<div class="mh"><h2>Importar planilha</h2>${X}</div><div class="sub">${esc(P.arquivo)}</div>
+  <div class="stats" style="margin-top:12px"><div class="stat s-gold"><b>${novos.length}</b><span>Novos</span></div><div class="stat"><b>${rep.length}</b><span>Repetidos</span></div><div class="stat"><b>${sem.length}</b><span>Sem QRA</span></div></div>
+  <div class="sub" style="margin-top:10px">${P.cabecalho ? "Colunas reconhecidas: " + achou.map(k => nomes[k]).join(", ") : "Sem cabeçalho: li na ordem QRA, DC, Nível, Entrada, Recrutado por, Obs."}</div>
+  ${P.mapa.nivel === undefined || novos.some(n => !n.nivel) ? `<label>Nível de quem não tem nível na planilha</label><div class="niv">${[["ini", "Iniciante"], ["ava", "Avançado"], ["set", "Setorizar"]].map(([k, n]) => `<button class="${P.padrao === k ? "on" : ""}" data-planniv="${k}">${n}</button>`).join("")}</div>` : ""}
+  ${novos.length ? `<label>Prévia</label><div class="plan-prev">${novos.slice(0, 8).map(n => `<div><b>${esc(n.qra)}</b><span>${[n.dc && "DC: " + esc(n.dc), { ini: "Iniciante", ava: "Avançado", set: "Setorizar" }[n.nivel || P.padrao], n.entrada && fmt5(n.entrada), n.recrutado_por && "por " + esc(n.recrutado_por)].filter(Boolean).join(" · ")}</span></div>`).join("")}${novos.length > 8 ? `<div class="sub">+ ${novos.length - 8} efetivos</div>` : ""}</div>` : `<div class="sub" style="margin-top:12px;text-align:center">Nenhum efetivo novo para importar.</div>`}
+  ${novos.length ? `<button class="btn" data-planok>Importar ${novos.length} efetivo${novos.length > 1 ? "s" : ""}</button>` : ""}<button class="btn sec" data-planarq>Escolher outro arquivo</button>`;
+}
+function baixarModeloPlan() {
+  const csv = "\uFEFFQRA;DC;Nível;Entrada;Recrutado por;Obs\nJoão Silva;joaosilva;Iniciante;" + fmtBR(hoje()) + ";SR ZEZO;\nMaria Souza;mariasouza;Avançado;" + fmtBR(hoje()) + ";SR ZEZO;Já fez o curso\n";
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = "modelo-defm.csv"; document.body.appendChild(a); a.click(); a.remove();
+}
+const fmtBR = d => d.split("-").reverse().join("/");
+
 function formDefm(id) {
   const d = id ? D.defm.find(x => x.id === id) : { qra: "", dc: "", entrada: hoje(), recrutado_por: "", obs: "" };
   modal(`<div class="mh"><h2>${id ? "Editar efetivo" : "Cadastrar efetivo"}</h2>${X}</div>
@@ -406,6 +501,22 @@ document.addEventListener("click", async e => {
   if (d.fechar !== undefined) return fechar();
   if (d.tab) { ui.tab = d.tab; render(); window.scrollTo(0, 0); if (!ui.sujo && Date.now() - (ui.ultCarga || 0) > 5000) { ui.ultCarga = Date.now(); await recarregarTudo(); } return; }
   if (d.perfil !== undefined) { ui.tab = "perfil"; render(); return window.scrollTo(0, 0); }
+  if (d.impdefm !== undefined) {
+    return modal(`<div class="mh"><h2>Importar do Excel</h2>${X}</div><div class="sub">Envie uma planilha <b>.xlsx</b> (ou .csv) com uma linha por efetivo. A primeira linha pode ter os títulos das colunas:</div>
+    <div class="plan-cols"><span><b>QRA</b> obrigatório</span><span>DC</span><span>Nível</span><span>Entrada</span><span>Recrutado por</span><span>Obs</span></div>
+    <div class="sub">A ordem das colunas não importa. Quem já está na DEFM ou num setor (mesmo QRA ou DC) é pulado, então pode importar a mesma planilha de novo sem duplicar. Você vê uma prévia antes de confirmar.</div>
+    <button class="btn" data-planarq>Escolher arquivo</button><button class="btn sec" data-planmodelo>Baixar planilha modelo</button>`);
+  }
+  if (d.planarq !== undefined) { let f = document.getElementById("arqPlan"); if (!f) { f = document.createElement("input"); f.type = "file"; f.id = "arqPlan"; f.accept = ".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"; f.hidden = true; document.body.appendChild(f); } f.value = ""; return f.click(); }
+  if (d.planmodelo !== undefined) { baixarModeloPlan(); return toast("✓ Modelo baixado: preencha e importe"); }
+  if (d.planniv) { ui.plan.padrao = d.planniv; return previaPlan(); }
+  if (d.planok !== undefined) {
+    const P = ui.plan; b.disabled = true; b.textContent = "Importando…";
+    const linhas = P.novos.map(n => ({ ...n, nivel: n.nivel || P.padrao }));
+    const r = await rodar(sb.rpc("rc_defm_importar", { p_linhas: linhas }), x => "✓ " + x);
+    if (r) { fechar(); ui.plan = null; await recarregarTudo(); } else { b.disabled = false; b.textContent = "Tentar de novo"; }
+    return;
+  }
   if (d.admin !== undefined) {
     if (!ehAdm()) return; ui.tab = "admin"; if (D.contas.some(c => c.cargo === "pendente")) { ui.admSub = "contas"; ui.admF = "aguardando"; } render(); window.scrollTo(0, 0);
     const { data } = await sb.from("rc_contas").select("*").order("criado_em"); if (data) { D.contas = data; render(); }
@@ -530,7 +641,18 @@ document.addEventListener("input", e => {
   ui[alvo] = e.target.value; clearTimeout(ui._bt);
   ui._bt = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = document.getElementById(e.target.id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (er) { } } }, 250);
 });
-document.addEventListener("change", async e => { if (e.target.id === "pData") { ui.data = e.target.value || hoje(); ui.sujo = false; await carregarDia(); render(); } });
+document.addEventListener("change", async e => {
+  if (e.target.id === "arqPlan") {
+    const f = e.target.files[0]; if (!f) return;
+    if (/\.xls$/i.test(f.name)) return toast("Arquivo .xls antigo: no Excel use Salvar como → .xlsx");
+    try {
+      const linhas = /\.csv$/i.test(f.name) || f.type === "text/csv" ? lerCsv(await f.text()) : await lerXlsx(await f.arrayBuffer());
+      ui.plan = { ...montarPlan(linhas), arquivo: f.name, padrao: "ini" };
+      if (!document.getElementById("modal").classList.contains("show")) modal("");
+      previaPlan();
+    } catch (er) { toast("Não consegui ler: " + er.message); }
+    return;
+  } if (e.target.id === "pData") { ui.data = e.target.value || hoje(); ui.sujo = false; await carregarDia(); render(); } });
 document.addEventListener("submit", async e => {
   if (e.target.id !== "fLogin") return; e.preventDefault();
   const v = id => (document.getElementById(id)?.value || "").trim(), err = document.getElementById("lErr"), falha = m => { ui.erroLogin = m; err.textContent = m; };
