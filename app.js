@@ -2,7 +2,10 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "1";
+const VERSAO = "2";
+const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
+const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
+const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
 const SETORES = ["Sul", "Norte", "Leste", "Centro"];
 const HORAS = [11, 13, 15, 17, 19];
 const PAT = ["Recruta", "Soldado", "Sargento", "1º Sargento", "Sargento Mor", "Tenente", "Capitão", "Major", "Coronel", "Major General", "Tenente General", "Coronel General", "General Adjunto", "Federal"];
@@ -93,7 +96,7 @@ function vLogin() {
   return `<div class="login">${BRASAO}<h1>RPCONTROL</h1><div class="s">EXÉRCITO DE SOLANO</div>
   <div class="seg"><button class="${!c ? "on" : ""}" data-modo="entrar">Entrar</button><button class="${c ? "on" : ""}" data-modo="criar">Criar conta</button></div>
   <form class="card" id="fLogin">
-  <label>E-mail</label><input id="lEmail" type="email" autocomplete="email" autocapitalize="none" placeholder="seu@email.com" required>
+  ${c ? `<label>E-mail</label><input id="lEmail" type="email" autocomplete="email" autocapitalize="none" placeholder="seu@email.com" required>` : `<label>Usuário ou e-mail</label><input id="lEmail" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Ex.: ADM ou seu@email.com" required>`}
   ${c ? `<label>QRA (nome no jogo)</label><input id="lQra" maxlength="40" placeholder="Ex.: SR ZEZO" required>
   <label>DC (Discord)</label><input id="lDc" autocapitalize="none" autocorrect="off" placeholder="Ex.: srzezo">` : ""}
   <label>Senha</label><input id="lSenha" type="password" autocomplete="${c ? "new-password" : "current-password"}" placeholder="${c ? "Mínimo 6 caracteres" : ""}" required>
@@ -261,7 +264,8 @@ function vGeral() {
 
 /* ===== PERFIL / CONTAS (ADM) ===== */
 function vPerfil() {
-  let h = `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div><div class="sub">${esc(EU.email)}</div></div>`;
+  let h = `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div>${EU.email && !EU.email.endsWith("@" + DOMINIO_USUARIO) ? `<div class="sub">${esc(EU.email)}</div>` : ""}</div>
+  <div class="card"><h2>Segurança</h2><button class="btn sec" data-senha>Trocar minha senha</button></div>`;
   if (EU.adm) {
     const pend = D.contas.filter(c => c.cargo === "pendente"), ok = D.contas.filter(c => c.cargo !== "pendente");
     h += `<div class="card"><h2>Contas aguardando liberação (${pend.length})</h2>`;
@@ -341,6 +345,13 @@ document.addEventListener("click", async e => {
     if (EU.adm) { const { data } = await sb.from("rc_contas").select("*").order("criado_em"); if (data) { D.contas = data; render(); } }
     return;
   }
+  if (d.senha !== undefined) return modal(`<div class="mh"><h2>Trocar senha</h2>${X}</div><label>Nova senha</label><input id="nS1" type="password" autocomplete="new-password" placeholder="Mínimo 6 caracteres"><label>Repita a nova senha</label><input id="nS2" type="password" autocomplete="new-password"><button class="btn" data-salvarsenha>Salvar nova senha</button>`);
+  if (d.salvarsenha !== undefined) {
+    const s1 = document.getElementById("nS1").value, s2 = document.getElementById("nS2").value;
+    if (s1.length < 6) return toast("A senha precisa ter pelo menos 6 caracteres"); if (s1 !== s2) return toast("As senhas não são iguais");
+    const { error } = await sb.auth.updateUser({ password: s1 }); if (error) return toast("Erro: " + error.message);
+    fechar(); return toast("✓ Senha trocada");
+  }
   if (d.copiar !== undefined) { const t = document.getElementById("relTxt"); try { await navigator.clipboard.writeText(t.value); toast("✓ Copiado — é só colar no Discord"); fechar(); } catch (er) { t.focus(); t.select(); toast("Selecione o texto e copie"); } return; }
   // DEFM
   if (d.defmf !== undefined) { ui.defmF = ui.defmF === d.defmf ? "" : d.defmf; return render(); }
@@ -408,7 +419,7 @@ document.addEventListener("change", async e => { if (e.target.id === "pData") { 
 document.addEventListener("submit", async e => {
   if (e.target.id !== "fLogin") return; e.preventDefault();
   const v = id => (document.getElementById(id)?.value || "").trim(), err = document.getElementById("lErr"), falha = m => { ui.erroLogin = m; err.textContent = m; };
-  const email = v("lEmail").toLowerCase(), senha = document.getElementById("lSenha").value;
+  const email = ui.modo === "criar" ? v("lEmail").toLowerCase() : emailLogin(v("lEmail")), senha = document.getElementById("lSenha").value;
   if (senha.length < 6) return falha("A senha precisa ter pelo menos 6 caracteres.");
   if (ui.modo === "criar") {
     const qra = v("lQra"), dc = v("lDc"); if (!qra) return falha("Informe o QRA.");
@@ -419,7 +430,7 @@ document.addEventListener("submit", async e => {
   } else {
     err.textContent = "Entrando…";
     const { error } = await sb.auth.signInWithPassword({ email, password: senha });
-    if (error) return falha(/invalid login/i.test(error.message) ? "E-mail ou senha incorretos." : /confirm/i.test(error.message) ? "Confirme o seu e-mail pelo link enviado antes de entrar." : error.message);
+    if (error) return falha(/invalid login/i.test(error.message) ? "Usuário/e-mail ou senha incorretos." : /confirm/i.test(error.message) ? "Confirme o seu e-mail pelo link enviado antes de entrar." : error.message);
   }
   ui.erroLogin = ""; entrar();
 });

@@ -24,9 +24,11 @@ Front-end estático (GitHub Pages) + Supabase (banco e login). As regras de aces
 ## Colocar no ar
 1. **Banco:** Supabase → SQL Editor → New query → cole `supabase/schema.sql` → **Run**. (Pode rodar de novo quando atualizar.)
 2. **Site:** repositório → Settings → Pages → *Deploy from a branch* → **main** / **(root)** → Save.
-3. **Primeira conta:** abra o link e toque em **Criar conta** (e-mail, QRA, DC, senha). **A primeira conta vira ADM** — crie a sua primeiro.
+3. **Conta ADM:** rode no SQL Editor o script **criar-conta-ADM.sql** (enviado à parte, *não* fica no GitHub). Entre com o usuário **ADM** e troque a senha em *sua foto → Trocar minha senha*.
+   (Sem o script, a primeira conta criada pelo botão **Criar conta** vira ADM.)
 4. **Dados antigos:** toque na sua foto → **Importar dados antigos** (copia efetivos do rpcontrol, recrutas do NPM e presenças; não duplica).
-5. Peça para a equipe criar as contas e libere cada uma em **toque na sua foto → Contas aguardando**.
+5. **Login:** a equipe cria conta com e-mail; na tela de entrar, o campo aceita **usuário ou e-mail**.
+6. Peça para a equipe criar as contas e libere cada uma em **toque na sua foto → Contas aguardando**.
 
 > Se o Supabase estiver exigindo confirmação de e-mail, a pessoa recebe um link no e-mail antes de conseguir entrar.
 > Para desligar: Supabase → Authentication → Sign In / Providers → Email → **Confirm email**.
