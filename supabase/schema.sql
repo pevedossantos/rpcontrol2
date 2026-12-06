@@ -8,9 +8,10 @@
 --  Como usar: Supabase → SQL Editor → New query → cole TODO este arquivo → Run.
 --  Pode rodar de novo quando o arquivo for atualizado: os dados não se perdem.
 --
---  Cargos: pendente · defm · cmd (1º/2º Comando de um setor) · tengen ·
---          celgen (Coronel) · adjunto · federal.  ADM é uma marca à parte.
---  A PRIMEIRA conta criada vira ADM (Tenente General). As outras ficam
+--  Cargos: pendente · adm (Administrador, sem patente, edita tudo) · defm ·
+--          cmd (1º/2º Comando de um setor) · tengen · celgen (Coronel) ·
+--          adjunto · federal.  A marca "adm" também pode ser dada a outro cargo.
+--  A PRIMEIRA conta criada vira Administrador. As outras ficam
 --  "pendente" até o ADM liberar e escolher o cargo.
 -- =====================================================================
 
@@ -25,12 +26,19 @@ create table if not exists public.rc_contas (
   qra       text not null check (length(qra) between 1 and 40),
   dc        text not null default '',
   cargo     text not null default 'pendente'
-            check (cargo in ('pendente','defm','cmd','tengen','celgen','adjunto','federal')),
+            check (cargo in ('pendente','adm','defm','cmd','tengen','celgen','adjunto','federal')),
   funcao    text check (funcao in ('1CMD','2CMD')),
   setor     text check (setor in ('Sul','Norte','Leste','Centro')),
   adm       boolean not null default false,
   criado_em timestamptz not null default now()
 );
+
+-- Migração: cargo "adm" (administrador, sem patente)
+do $$ begin
+  alter table public.rc_contas drop constraint if exists rc_contas_cargo_check;
+  alter table public.rc_contas add constraint rc_contas_cargo_check
+    check (cargo in ('pendente','adm','defm','cmd','tengen','celgen','adjunto','federal'));
+end $$;
 
 create or replace function public.rc_eu() returns public.rc_contas
 language sql stable security definer set search_path = public as $$
@@ -47,7 +55,7 @@ $$;
 -- Tenente General para cima (ou ADM): enxerga a base toda
 create or replace function public.rc_alto() returns boolean
 language sql stable security definer set search_path = public as $$
-  select coalesce((select adm or cargo in ('tengen','celgen','adjunto','federal')
+  select coalesce((select adm or cargo in ('adm','tengen','celgen','adjunto','federal')
                    from public.rc_contas where user_id = auth.uid()), false);
 $$;
 -- Pode ver/mexer no setor: alto comando, ou comando daquele setor
@@ -72,8 +80,8 @@ begin
   select email into em from auth.users where id = auth.uid();
   lock table rc_contas in exclusive mode;
   if not exists (select 1 from rc_contas) then
-    insert into rc_contas (user_id, email, qra, dc, cargo, adm) values (auth.uid(), coalesce(em,''), q, trim(coalesce(p_dc,'')), 'tengen', true);
-    return 'tengen';
+    insert into rc_contas (user_id, email, qra, dc, cargo, adm) values (auth.uid(), coalesce(em,''), q, trim(coalesce(p_dc,'')), 'adm', true);
+    return 'adm';
   end if;
   insert into rc_contas (user_id, email, qra, dc) values (auth.uid(), coalesce(em,''), q, trim(coalesce(p_dc,'')));
   return 'pendente';
@@ -88,6 +96,7 @@ begin
   if p_user = auth.uid() and not coalesce(p_adm, false) and (select count(*) from rc_contas where adm and user_id <> auth.uid()) = 0 then
     raise exception 'O sistema precisa de pelo menos um ADM.';
   end if;
+  if p_cargo = 'adm' then p_adm := true; end if;
   update rc_contas set cargo = p_cargo,
          funcao = case when p_cargo = 'cmd' then p_funcao end,
          setor  = case when p_cargo = 'cmd' then p_setor end,

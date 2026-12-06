@@ -11,7 +11,7 @@ Front-end estático (GitHub Pages) + Supabase (banco e login). As regras de aces
 | Tenente General | DEFM, Setores, Movimentação, Solicitações, Geral |
 | Coronel General / General Adjunto | Solicitações e Geral |
 | Federal | Tudo |
-| ADM (marca à parte) | Tudo + liberar contas e definir cargos (toque na sua foto) |
+| **Administrador** (sem patente) | Tudo + edita efetivos, libera contas e define cargos (toque na sua foto) |
 
 ## Caminho das solicitações
 - **Subida de farda:** Comando → Tenente → **Adjunto** (aprovada, a patente muda sozinha)
@@ -25,7 +25,7 @@ Front-end estático (GitHub Pages) + Supabase (banco e login). As regras de aces
 1. **Banco:** Supabase → SQL Editor → New query → cole `supabase/schema.sql` → **Run**. (Pode rodar de novo quando atualizar.)
 2. **Site:** repositório → Settings → Pages → *Deploy from a branch* → **main** / **(root)** → Save.
 3. **Conta ADM:** rode no SQL Editor o script **criar-conta-ADM.sql** (enviado à parte, *não* fica no GitHub). Entre com o usuário **ADM** e troque a senha em *sua foto → Trocar minha senha*.
-   (Sem o script, a primeira conta criada pelo botão **Criar conta** vira ADM.)
+   (Sem o script, a primeira conta criada pelo botão **Criar conta** vira Administrador.)
 4. **Dados antigos:** toque na sua foto → **Importar dados antigos** (copia efetivos do rpcontrol, recrutas do NPM e presenças; não duplica).
 5. **Login:** a equipe cria conta com e-mail; na tela de entrar, o campo aceita **usuário ou e-mail**.
 6. Peça para a equipe criar as contas e libere cada uma em **toque na sua foto → Contas aguardando**.

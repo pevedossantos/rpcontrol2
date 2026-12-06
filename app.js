@@ -2,15 +2,15 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "2";
+const VERSAO = "3";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
 const SETORES = ["Sul", "Norte", "Leste", "Centro"];
 const HORAS = [11, 13, 15, 17, 19];
 const PAT = ["Recruta", "Soldado", "Sargento", "1º Sargento", "Sargento Mor", "Tenente", "Capitão", "Major", "Coronel", "Major General", "Tenente General", "Coronel General", "General Adjunto", "Federal"];
-const CARGO_NOME = { pendente: "Aguardando liberação", defm: "DEFM", cmd: "Comando", tengen: "Tenente General", celgen: "Coronel General", adjunto: "General Adjunto", federal: "Federal" };
-const ABAS_CARGO = { defm: ["defm"], cmd: ["setores", "sol"], tengen: ["defm", "setores", "mov", "sol", "geral"], celgen: ["sol", "geral"], adjunto: ["sol", "geral"], federal: ["defm", "setores", "mov", "sol", "geral"] };
+const CARGO_NOME = { pendente: "Aguardando liberação", adm: "Administrador", defm: "DEFM", cmd: "Comando", tengen: "Tenente General", celgen: "Coronel General", adjunto: "General Adjunto", federal: "Federal" };
+const ABAS_CARGO = { adm: ["defm", "setores", "mov", "sol", "geral"], defm: ["defm"], cmd: ["setores", "sol"], tengen: ["defm", "setores", "mov", "sol", "geral"], celgen: ["sol", "geral"], adjunto: ["sol", "geral"], federal: ["defm", "setores", "mov", "sol", "geral"] };
 const NIV = { ini: "Iniciante", ava: "Avançado", set: "Setorizar" };
 const TIPO = { farda: ["Subida de farda", "🎖️"], punicao: ["Punição", "⚠️"], ferias: ["Férias", "🏖️"] };
 const FLUXO = { farda: ["ten", "adj"], punicao: ["ten", "cel"], ferias: ["ten", "cel", "adj"] };
@@ -42,9 +42,9 @@ let EU = null;
 const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [] };
 const ui = { fase: "carregando", modo: "entrar", erroLogin: "", tab: "", setSub: "efetivos", setor: "Sul", hora: 19, data: hoje(), sel: {}, chave: "", sujo: false, defmF: "", movSel: {}, solF: "pend", solTipo: "", fDias: 1 };
 const abas = () => { if (!EU) return []; const a = new Set(ABAS_CARGO[EU.cargo] || []); if (EU.adm) ABAS_CARGO.tengen.forEach(x => a.add(x)); return ["defm", "setores", "mov", "sol", "geral"].filter(x => a.has(x)); };
-const alto = () => EU && (EU.adm || ["tengen", "celgen", "adjunto", "federal"].includes(EU.cargo));
+const alto = () => EU && (EU.adm || ["adm", "tengen", "celgen", "adjunto", "federal"].includes(EU.cargo));
 const minhaEtapa = () => EU ? Object.keys(ETAPA).filter(k => ETAPA[k][2] === EU.cargo || EU.cargo === "federal" || EU.adm) : [];
-const cargoLinha = () => EU.cargo === "cmd" ? `${EU.funcao === "1CMD" ? "1º" : "2º"} COMANDO · SETOR ${String(EU.setor).toUpperCase()}` : (CARGO_NOME[EU.cargo] || "").toUpperCase() + (EU.adm && EU.cargo !== "tengen" ? " · ADM" : "");
+const cargoLinha = () => EU.cargo === "adm" ? "ADMINISTRADOR" : EU.cargo === "cmd" ? `${EU.funcao === "1CMD" ? "1º" : "2º"} COMANDO · SETOR ${String(EU.setor).toUpperCase()}` : (CARGO_NOME[EU.cargo] || "").toUpperCase() + (EU.adm ? " · ADM" : "");
 
 async function carregar() {
   const { data: eu, error } = await sb.from("rc_contas").select("*").eq("user_id", (await sb.auth.getUser()).data.user.id).maybeSingle();
@@ -156,11 +156,11 @@ function vEfetivos() {
   const l = doSetor(ui.setor); const sem = l.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length; const nf = l.length - sem.length;
   const ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
   let h = `<div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
-  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><h2>Efetivos (${l.length})</h2>`;
+  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${EU.adm ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${EU.adm && l.length ? `<div class="sub" style="margin:-6px 0 4px">Toque em um efetivo para editar.</div>` : ""}`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
     const s = status(e.id), fe = ferias(e);
-    h += `<div class="row">${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
+    h += `<div class="row" ${EU.adm ? `data-editef="${e.id}" style="cursor:pointer"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
   });
   return h + `</div>`;
 }
@@ -204,6 +204,17 @@ function vMov() {
   return h + `</div>`;
 }
 const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${esc(m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${esc(m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
+
+function formEf(id) {
+  const e = id ? D.efetivos.find(x => x.id === id) : { qra: "", dc: "", patente: 0, funcao: null, setor: ui.setor };
+  ui.efFun = e.funcao || "";
+  modal(`<div class="mh"><h2>${id ? "Editar efetivo" : "Novo efetivo · Setor " + esc(ui.setor)}</h2>${X}</div>
+  <label>QRA</label><input id="eQra" value="${esc(e.qra)}" maxlength="60"><label>DC</label><input id="eDc" value="${esc(e.dc)}" autocapitalize="none">
+  <label>Patente</label><select id="ePat">${PAT.map((p, i) => `<option value="${i}" ${i === e.patente ? "selected" : ""}>${p}</option>`).join("")}</select>
+  <label>Função no setor</label><div class="chips">${[["", "Nenhuma"], ["1CMD", "1º Comando"], ["2CMD", "2º Comando"], ["1AUX", "1º Auxiliar"], ["2AUX", "2º Auxiliar"]].map(([k, n]) => `<button class="chip ${ui.efFun === k ? "on" : ""}" data-efun="${k}">${n}</button>`).join("")}</div>
+  ${id ? `<div class="sub" style="margin-top:10px">Para mudar de setor, use Movimentação › Nova transferência.</div>` : ""}
+  <button class="btn" data-salvaref="${id || ""}">${id ? "Salvar" : "Cadastrar"}</button>${id ? `<button class="btn sec" data-removeref="${id}">Tirar do setor</button>` : ""}`);
+}
 
 /* ===== SOLICITAÇÕES ===== */
 function solCard(s) {
@@ -272,7 +283,7 @@ function vPerfil() {
     if (!pend.length) h += `<div class="sub" style="text-align:center;padding:10px">Ninguém aguardando.</div>`;
     pend.forEach(c => h += `<div class="conta"><div class="who"><b>${esc(c.qra)}</b><span>${esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · ${fmt(c.criado_em)}</span></div><div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div></div>`);
     h += `</div><div class="card"><h2>Contas ativas (${ok.length})</h2>`;
-    ok.forEach(c => h += `<div class="row"><div class="who"><b>${esc(c.qra)}${c.user_id === EU.user_id ? ' <span class="sub">(você)</span>' : ""}</b><span>${c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo]}${c.adm ? " · ADM" : ""}</span></div><button class="btn sm sec" data-editconta="${c.user_id}">Editar</button></div>`);
+    ok.forEach(c => h += `<div class="row"><div class="who"><b>${esc(c.qra)}${c.user_id === EU.user_id ? ' <span class="sub">(você)</span>' : ""}</b><span>${c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo]}${c.adm && c.cargo !== "adm" ? " · ADM" : ""}</span></div><button class="btn sm sec" data-editconta="${c.user_id}">Editar</button></div>`);
     h += `</div><div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol, os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>`;
   }
   return h + `<div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
@@ -282,10 +293,10 @@ function formConta(id) {
   const desenha = () => {
     const k = ui.conta;
     document.getElementById("sheet").innerHTML = `<div class="mh"><h2>${esc(c.qra)}</h2>${X}</div><div class="sub">${esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""}</div>
-    <label>Cargo</label><div class="chips">${["defm", "cmd", "tengen", "celgen", "adjunto", "federal"].map(x => `<button class="chip ${k.cargo === x ? "on" : ""}" data-ccargo="${x}">${CARGO_NOME[x]}</button>`).join("")}</div>
+    <label>Cargo</label><div class="chips">${["adm", "defm", "cmd", "tengen", "celgen", "adjunto", "federal"].map(x => `<button class="chip ${k.cargo === x ? "on" : ""}" data-ccargo="${x}">${CARGO_NOME[x]}</button>`).join("")}</div>
     ${k.cargo === "cmd" ? `<label>Função</label><div class="grid4" style="grid-template-columns:1fr 1fr">${["1CMD", "2CMD"].map(f => `<button class="chip ${k.funcao === f ? "on" : ""}" data-cfun="${f}">${f === "1CMD" ? "1º Comando" : "2º Comando"}</button>`).join("")}</div>
     <label>Setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${k.setor === s ? "on" : ""}" data-cset="${s}">${s}</button>`).join("")}</div>` : ""}
-    <label>Administrador</label><div class="grid4" style="grid-template-columns:1fr 1fr"><button class="chip ${!k.adm ? "on" : ""}" data-cadm="0">Não</button><button class="chip ${k.adm ? "on" : ""}" data-cadm="1">Sim · gerencia contas</button></div>
+    ${k.cargo === "adm" ? `<div class="sub" style="margin-top:10px">O Administrador não tem patente: vê e edita tudo e gerencia as contas.</div>` : `<label>Também é administrador?</label><div class="grid4" style="grid-template-columns:1fr 1fr"><button class="chip ${!k.adm ? "on" : ""}" data-cadm="0">Não</button><button class="chip ${k.adm ? "on" : ""}" data-cadm="1">Sim · gerencia contas</button></div>`}
     <button class="btn" data-salvarconta="${id}">Salvar</button>${id !== EU.user_id && c.cargo !== "pendente" ? `<button class="btn sec" data-remconta="${id}">Remover acesso</button>` : ""}`;
   };
   ui.contaDesenha = desenha; modal(""); desenha();
@@ -334,6 +345,7 @@ function txtDefm() {
 
 /* ===== ações ===== */
 document.addEventListener("click", async e => {
+  const linhaEf = e.target.closest("[data-editef]"); if (linhaEf && !e.target.closest("button")) return formEf(linhaEf.dataset.editef);
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.modo) { ui.modo = d.modo; ui.erroLogin = ""; return render(); }
   if (d.sair !== undefined) { await sb.auth.signOut(); location.reload(); return; }
@@ -382,6 +394,18 @@ document.addEventListener("click", async e => {
     D.pres = D.pres.filter(p => !(p.data === data && p.hora === hora && p.setor === setor)).concat(linhas); ui.sujo = false; render();
     return toast(`✓ Lista salva · ${setor} ${hora}h`);
   }
+  // Efetivos (ADM)
+  if (d.novoef !== undefined) return formEf();
+  if (d.efun !== undefined) { ui.efFun = d.efun; b.parentNode.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); return; }
+  if (d.salvaref !== undefined) {
+    const dados = { qra: document.getElementById("eQra").value.trim(), dc: document.getElementById("eDc").value.trim(), patente: +document.getElementById("ePat").value, funcao: ui.efFun || null };
+    if (!dados.qra) return toast("Informe o QRA");
+    if (dados.funcao) { const ocup = doSetor(d.salvaref ? D.efetivos.find(x => x.id === d.salvaref).setor : ui.setor).find(x => x.funcao === dados.funcao && x.id !== d.salvaref); if (ocup && !confirm(`${ocup.qra} já é ${dados.funcao}. Tirar a função dele e passar para ${dados.qra}?`)) return; if (ocup) await sb.from("rc_efetivos").update({ funcao: null }).eq("id", ocup.id); }
+    fechar();
+    if (await rodar(d.salvaref ? sb.from("rc_efetivos").update(dados).eq("id", d.salvaref) : sb.from("rc_efetivos").insert({ ...dados, setor: ui.setor }), d.salvaref ? "✓ Efetivo atualizado" : "✓ Efetivo cadastrado")) await recarregarTudo();
+    return;
+  }
+  if (d.removeref) { const x = D.efetivos.find(y => y.id === d.removeref); if (!confirm(`Tirar ${x.qra} do Setor ${x.setor}? Ele sai das listas, mas o histórico fica guardado.`)) return; fechar(); if (await rodar(sb.from("rc_efetivos").update({ ativo: false, funcao: null }).eq("id", x.id), "Efetivo retirado do setor")) await recarregarTudo(); return; }
   // Movimentação
   if (d.movsel) { const [id, s] = d.movsel.split("|"); ui.movSel[id] = ui.movSel[id] === s ? "" : s; return render(); }
   if (d.setorizar) { const s = ui.movSel[d.setorizar]; if (!s) return; const x = D.defm.find(y => y.id === d.setorizar); if (await rodar(sb.rpc("rc_setorizar", { p_defm: d.setorizar, p_setor: s }), `✓ ${x.qra} enviado para o Setor ${s}`)) await recarregarTudo(); return; }
