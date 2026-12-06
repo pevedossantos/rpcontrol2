@@ -1,0 +1,12 @@
+{
+  "name": "RPControl · Exército de Solano",
+  "short_name": "RPControl",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0b0f0c",
+  "theme_color": "#0b0f0c",
+  "icons": [
+    { "src": "icone-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icone-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

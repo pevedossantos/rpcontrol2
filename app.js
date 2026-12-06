@@ -1,0 +1,450 @@
+// RPControl 2 · Exército de Solano
+// Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
+
+const VERSAO = "1";
+const SETORES = ["Sul", "Norte", "Leste", "Centro"];
+const HORAS = [11, 13, 15, 17, 19];
+const PAT = ["Recruta", "Soldado", "Sargento", "1º Sargento", "Sargento Mor", "Tenente", "Capitão", "Major", "Coronel", "Major General", "Tenente General", "Coronel General", "General Adjunto", "Federal"];
+const CARGO_NOME = { pendente: "Aguardando liberação", defm: "DEFM", cmd: "Comando", tengen: "Tenente General", celgen: "Coronel General", adjunto: "General Adjunto", federal: "Federal" };
+const ABAS_CARGO = { defm: ["defm"], cmd: ["setores", "sol"], tengen: ["defm", "setores", "mov", "sol", "geral"], celgen: ["sol", "geral"], adjunto: ["sol", "geral"], federal: ["defm", "setores", "mov", "sol", "geral"] };
+const NIV = { ini: "Iniciante", ava: "Avançado", set: "Setorizar" };
+const TIPO = { farda: ["Subida de farda", "🎖️"], punicao: ["Punição", "⚠️"], ferias: ["Férias", "🏖️"] };
+const FLUXO = { farda: ["ten", "adj"], punicao: ["ten", "cel"], ferias: ["ten", "cel", "adj"] };
+const ETAPA = { ten: ["Tenente", "Com o Tenente", "tengen"], cel: ["Coronel", "Com o Coronel", "celgen"], adj: ["Adjunto", "Com o Adjunto", "adjunto"] };
+
+/* ===== utilidades ===== */
+const iso = d => { d = new Date(d); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const hoje = () => iso(new Date());
+const add = (s, n) => { const [y, m, d] = s.split("-").map(Number); return iso(new Date(y, m - 1, d + n)); };
+const fmt = s => { s = String(s).slice(0, 10); return s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4); };
+const fmt5 = s => fmt(s).slice(0, 5);
+const dias = s => { const p = x => { const [y, m, d] = String(x).slice(0, 10).split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.max(0, Math.round((p(hoje()) - p(s)) / 864e5)); };
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const iniciais = q => String(q || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+
+/* ===== Supabase ===== */
+const CFG = window.RC_CONFIG || {};
+const url = (String(CFG.SUPABASE_URL || "").trim().match(/^https?:\/\/[^\/\s]+/) || [""])[0];
+const sb = url && CFG.SUPABASE_ANON_KEY ? createClient(url, String(CFG.SUPABASE_ANON_KEY).trim()) : null;
+
+async function todos(q) { // busca em páginas de 1000
+  const out = [];
+  for (let de = 0; ; de += 1000) { const { data, error } = await q().range(de, de + 999); if (error) throw error; out.push(...data); if (data.length < 1000) break; }
+  return out;
+}
+
+/* ===== estado ===== */
+let EU = null;
+const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [] };
+const ui = { fase: "carregando", modo: "entrar", erroLogin: "", tab: "", setSub: "efetivos", setor: "Sul", hora: 19, data: hoje(), sel: {}, chave: "", sujo: false, defmF: "", movSel: {}, solF: "pend", solTipo: "", fDias: 1 };
+const abas = () => { if (!EU) return []; const a = new Set(ABAS_CARGO[EU.cargo] || []); if (EU.adm) ABAS_CARGO.tengen.forEach(x => a.add(x)); return ["defm", "setores", "mov", "sol", "geral"].filter(x => a.has(x)); };
+const alto = () => EU && (EU.adm || ["tengen", "celgen", "adjunto", "federal"].includes(EU.cargo));
+const minhaEtapa = () => EU ? Object.keys(ETAPA).filter(k => ETAPA[k][2] === EU.cargo || EU.cargo === "federal" || EU.adm) : [];
+const cargoLinha = () => EU.cargo === "cmd" ? `${EU.funcao === "1CMD" ? "1º" : "2º"} COMANDO · SETOR ${String(EU.setor).toUpperCase()}` : (CARGO_NOME[EU.cargo] || "").toUpperCase() + (EU.adm && EU.cargo !== "tengen" ? " · ADM" : "");
+
+async function carregar() {
+  const { data: eu, error } = await sb.from("rc_contas").select("*").eq("user_id", (await sb.auth.getUser()).data.user.id).maybeSingle();
+  if (error) throw error;
+  EU = eu;
+  if (!EU || EU.cargo === "pendente") return;
+  const desde = add(hoje(), -14);
+  const jobs = [
+    todos(() => sb.from("rc_efetivos").select("*").eq("ativo", true).order("qra")).then(r => D.efetivos = r),
+    todos(() => sb.from("rc_presencas").select("data,hora,setor,efetivo_id,status").gte("data", desde)).then(r => D.pres = r),
+    todos(() => sb.from("rc_solicitacoes").select("*").order("criado_em", { ascending: false })).then(r => D.sol = r)
+  ];
+  if (alto() || EU.cargo === "defm") jobs.push(todos(() => sb.from("rc_defm").select("*").order("qra")).then(r => D.defm = r));
+  if (alto()) jobs.push(todos(() => sb.from("rc_movimentacoes").select("*").order("criado_em", { ascending: false })).then(r => D.mov = r));
+  if (EU.adm) jobs.push(todos(() => sb.from("rc_contas").select("*").order("criado_em")).then(r => D.contas = r));
+  await Promise.all(jobs);
+}
+async function carregarDia() { // presenças de um dia fora da janela carregada
+  if (ui.data >= add(hoje(), -14)) return;
+  const { data } = await sb.from("rc_presencas").select("data,hora,setor,efetivo_id,status").eq("data", ui.data);
+  D.pres = D.pres.filter(p => p.data !== ui.data).concat(data || []);
+}
+
+/* ===== cálculos ===== */
+function status(id) { const de = add(hoje(), -6), t = hoje(); const n = D.pres.filter(p => p.efetivo_id === id && p.status === "p" && p.data >= de && p.data <= t).length; return n >= 3 ? ["ativo", "Ativo", n] : n >= 1 ? ["meio", "Meio ativo", n] : ["inativo", "Inativo", n]; }
+function ferias(e) { const t = hoje(); return D.sol.find(s => s.tipo === "ferias" && s.status === "ok" && s.efetivo_id === e.id && t >= iso(s.criado_em) && t <= add(iso(s.criado_em), (s.dias || 1) - 1)); }
+const fimFerias = s => add(iso(s.criado_em), (s.dias || 1) - 1);
+const doSetor = s => D.efetivos.filter(e => e.setor === s);
+function carregarSel() { const k = ui.data + "|" + ui.hora + "|" + ui.setor; if (ui.chave === k && ui.sujo) return; ui.chave = k; ui.sel = {}; D.pres.filter(p => p.data === ui.data && p.hora === ui.hora && p.setor === ui.setor).forEach(p => ui.sel[p.efetivo_id] = p.status); ui.sujo = false; }
+
+/* ===== ícones ===== */
+const I = {
+  defm: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="M6 9.5V15c0 1.7 2.7 3 6 3s6-1.3 6-3V9.5"/><path d="M21 7.5V13"/>',
+  setores: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
+  mov: '<path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/>',
+  sol: '<path d="M9 4h6l1 2h3v15H5V6h3z"/><path d="M9 12h6M9 16h4"/>',
+  geral: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  sair: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
+  rel: '<path d="M8 7h8M8 11h8M8 15h5"/><rect x="4" y="3" width="16" height="18" rx="2"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>'
+};
+const svg = n => `<svg viewBox="0 0 24 24">${I[n]}</svg>`;
+const BRASAO = '<div class="brasao"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/><path d="m12 7 1.5 3 3.3.5-2.4 2.3.6 3.2L12 14.5 9 16l.6-3.2-2.4-2.3 3.3-.5z"/></svg></div>';
+const X = `<button class="x" data-fechar aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
+
+/* ===== telas de acesso ===== */
+function vLogin() {
+  const c = ui.modo === "criar";
+  return `<div class="login">${BRASAO}<h1>RPCONTROL</h1><div class="s">EXÉRCITO DE SOLANO</div>
+  <div class="seg"><button class="${!c ? "on" : ""}" data-modo="entrar">Entrar</button><button class="${c ? "on" : ""}" data-modo="criar">Criar conta</button></div>
+  <form class="card" id="fLogin">
+  <label>E-mail</label><input id="lEmail" type="email" autocomplete="email" autocapitalize="none" placeholder="seu@email.com" required>
+  ${c ? `<label>QRA (nome no jogo)</label><input id="lQra" maxlength="40" placeholder="Ex.: SR ZEZO" required>
+  <label>DC (Discord)</label><input id="lDc" autocapitalize="none" autocorrect="off" placeholder="Ex.: srzezo">` : ""}
+  <label>Senha</label><input id="lSenha" type="password" autocomplete="${c ? "new-password" : "current-password"}" placeholder="${c ? "Mínimo 6 caracteres" : ""}" required>
+  <button class="btn" type="submit">${c ? "Criar conta" : "Entrar"}</button><div class="err" id="lErr">${esc(ui.erroLogin)}</div>
+  ${c ? `<div class="sub">Depois de criar, o ADM libera o seu acesso e define o seu cargo.</div>` : ""}</form></div>`;
+}
+const vPendente = () => `<div class="login">${BRASAO}<div class="card"><h2>Aguardando liberação</h2><p>Olá, <b>${esc(EU.qra)}</b>. Sua conta foi criada. O ADM precisa liberar o seu acesso e definir o seu cargo.</p><button class="btn" data-recarregar>Já fui liberado</button><button class="btn sec" data-sair>Sair</button></div></div>`;
+const vErro = () => `<div class="login">${BRASAO}<div class="card"><h2>Erro ao carregar</h2><p class="sub">${esc(ui.erro)}</p><p class="sub">Confira se o <b>supabase/schema.sql</b> foi rodado no Supabase.</p><button class="btn" data-recarregar>Tentar de novo</button><button class="btn sec" data-sair>Sair</button></div></div>`;
+const vConfig = () => `<div class="login"><div class="card"><h2>Configuração</h2><p>Preencha o <b>config.js</b> com a URL e a chave publishable do Supabase.</p></div></div>`;
+
+/* ===== estrutura ===== */
+function header() {
+  const pend = EU.adm ? D.contas.filter(c => c.cargo === "pendente").length : 0;
+  return `<header><div class="wrap top"><button class="me" data-perfil><div class="av">${esc(iniciais(EU.qra))}${pend ? `<span class="nb">${pend}</span>` : ""}</div><div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
+  <button class="ico" data-sair title="Sair">${svg("sair")}</button></div></header>`;
+}
+function nav() {
+  const A = abas(); if (A.length < 2) return "";
+  const N = { defm: "DEFM", setores: EU.cargo === "cmd" ? "Meu setor" : "Setores", mov: "Movimentação", sol: "Solicitações", geral: "Geral" };
+  const pend = D.sol.filter(s => s.status === "pend" && minhaEtapa().includes(s.etapa)).length;
+  return `<nav><div class="in">${A.map(k => `<button class="${ui.tab === k ? "on" : ""}" data-tab="${k}">${svg(k)}${N[k]}${k === "sol" && pend && EU.cargo !== "cmd" ? `<span class="nb">${pend}</span>` : ""}</button>`).join("")}</div></nav>`;
+}
+
+/* ===== DEFM ===== */
+function vDefm() {
+  const ativos = D.defm.filter(d => !d.setorizado); const c = n => ativos.filter(d => d.nivel === n).length;
+  const lista = ativos.filter(d => !ui.defmF || d.nivel === ui.defmF).sort((a, b) => "setavaini".indexOf(a.nivel) - "setavaini".indexOf(b.nivel) || a.qra.localeCompare(b.qra));
+  let h = `<div class="card"><div class="hrow"><h2>DEFM · Efetivos em formação</h2><button class="btn sm" data-novodefm>${svg("mais")}Cadastrar</button></div>
+  <div class="grid4">${[["", "Todos", ativos.length], ["ini", "Iniciante", c("ini")], ["ava", "Avançado", c("ava")], ["set", "Setorizar", c("set")]].map(([k, n, v]) => `<button class="chip ${ui.defmF === k ? "on" : ""}" data-defmf="${k}"><b style="font-size:17px">${v}</b><small>${n}</small></button>`).join("")}</div></div>
+  ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}<div class="card">`;
+  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:16px">${ativos.length ? "Nenhum efetivo neste filtro." : "Nenhum efetivo cadastrado. Toque em Cadastrar."}</div>`;
+  lista.forEach(d => {
+    h += `<div class="efc"><button class="efbtn" data-editdefm="${d.id}"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.recrutado_por ? " · recrutado por " + esc(d.recrutado_por) : ""}</span>${d.obs ? `<span>${esc(d.obs)}</span>` : ""}</div></button>
+    <div class="niv">${["ini", "ava", "set"].map(n => `<button class="${n} ${d.nivel === n ? "on" : ""}" data-niv="${d.id}|${n}">${NIV[n]}</button>`).join("")}</div>
+    ${d.nivel === "set" ? `<div class="aviso">Pronto para setorizar · aguardando o Tenente</div>` : ""}</div>`;
+  });
+  return h + `</div>`;
+}
+function formDefm(id) {
+  const d = id ? D.defm.find(x => x.id === id) : { qra: "", dc: "", entrada: hoje(), recrutado_por: "", obs: "" };
+  modal(`<div class="mh"><h2>${id ? "Editar efetivo" : "Cadastrar efetivo"}</h2>${X}</div>
+  <label>QRA</label><input id="dQra" value="${esc(d.qra)}" maxlength="60"><label>DC</label><input id="dDc" value="${esc(d.dc)}" autocapitalize="none">
+  <label>Data de entrada</label><input id="dEnt" type="date" value="${String(d.entrada).slice(0, 10)}" style="text-align:center">
+  <label>Recrutado por</label><input id="dRec" value="${esc(d.recrutado_por)}"><label>Observação</label><input id="dObs" value="${esc(d.obs)}">
+  <button class="btn" data-salvardefm="${id || ""}">${id ? "Salvar" : "Cadastrar"}</button>${id ? `<button class="btn sec" data-apagardefm="${id}">Apagar</button>` : ""}`);
+}
+
+/* ===== SETORES ===== */
+function vSetores() {
+  if (EU.cargo === "cmd") ui.setor = EU.setor;
+  let h = `<div class="seg"><button class="${ui.setSub === "efetivos" ? "on" : ""}" data-ssub="efetivos">Efetivos</button><button class="${ui.setSub === "presenca" ? "on" : ""}" data-ssub="presenca">Lista de presença</button></div>`;
+  h += EU.cargo === "cmd" ? `<div class="card" style="padding:12px 15px"><div class="sub">Você é responsável pelo</div><b style="color:var(--acc2);letter-spacing:1px">SETOR ${esc(EU.setor).toUpperCase()}</b> <span class="sub">· ${doSetor(EU.setor).length} efetivos</span></div>`
+    : `<div class="card" style="padding:10px"><div class="grid4">${SETORES.map(s => `<button class="chip ${ui.setor === s ? "on" : ""}" data-setor="${s}">${s}<small>${doSetor(s).length} efetivos</small></button>`).join("")}</div></div>`;
+  return h + (ui.setSub === "presenca" ? vPresenca() : vEfetivos());
+}
+function vEfetivos() {
+  const l = doSetor(ui.setor); const sem = l.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length; const nf = l.length - sem.length;
+  const ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
+  let h = `<div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
+  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><h2>Efetivos (${l.length})</h2>`;
+  if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
+  l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
+    const s = status(e.id), fe = ferias(e);
+    h += `<div class="row">${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
+  });
+  return h + `</div>`;
+}
+function vPresenca() {
+  carregarSel();
+  const l = doSetor(ui.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra));
+  const feitos = new Set(D.pres.filter(p => p.data === ui.data && p.setor === ui.setor).map(p => p.hora));
+  const n = v => Object.values(ui.sel).filter(x => x === v).length;
+  let h = `<div class="card"><h2>Roubo do Arsenal</h2><label style="margin-top:0">Data</label><input type="date" id="pData" value="${ui.data}" max="${hoje()}" style="text-align:center;font-weight:600">
+  <label>Evento</label><div class="grid5">${HORAS.map(x => `<button class="chip ${ui.hora === x ? "on" : ""}" data-hora="${x}">${x}h${feitos.has(x) ? '<i class="dot"></i>' : ""}</button>`).join("")}</div>
+  <div class="sub" style="margin-top:8px"><span class="dot" style="position:static;display:inline-block;margin-right:5px"></span>evento com lista já salva</div></div>
+  <button class="btn dc" style="margin:0 0 12px" data-relpres>${svg("rel")}Relatório de presença para o Discord</button>
+  <div class="card"><div class="hrow"><h2>Setor ${esc(ui.setor)} · ${ui.hora}h</h2>${l.length ? `<button class="btn sm sec" data-todos>Todos presentes</button>` : ""}</div>`;
+  if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
+  l.forEach(e => {
+    const v = ui.sel[e.id] || "", fe = ferias(e);
+    if (fe) { h += `<div class="row"><div class="who"><b>${esc(e.qra)}</b><span>De férias até ${fmt5(fimFerias(fe))}</span></div><span class="tag t-ferias" style="width:140px;padding:11px 0">Férias</span></div>`; return; }
+    h += `<div class="row"><div class="who"><b>${esc(e.qra)}</b><span>${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
+    <div class="pres"><button class="p ${v === "p" ? "on" : ""}" data-pr="${e.id}|p">P</button><button class="j ${v === "j" ? "on" : ""}" data-pr="${e.id}|j">J</button><button class="o ${v === "o" ? "on" : ""}" data-pr="${e.id}|o">OFF</button></div></div>`;
+  });
+  h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>
+  <div class="acao"><div class="in"><div class="info"><small>${fmt5(ui.data)} · ${ui.hora}h · Setor ${esc(ui.setor)}</small><b><span style="color:var(--okt)">${n("p")} P</span> · <span style="color:#f0cf6a">${n("j")} J</span> · <span style="color:#f09a8c">${n("o")} OFF</span></b></div><button class="btn" data-salvarpres ${ui.sujo ? "" : 'style="opacity:.35"'}>Salvar</button></div></div>`;
+  return h;
+}
+
+/* ===== MOVIMENTAÇÃO ===== */
+function vMov() {
+  const fila = D.defm.filter(d => d.nivel === "set" && !d.setorizado); const cnt = s => doSetor(s).length; const min = Math.min(...SETORES.map(cnt));
+  let h = `<div class="card"><h2>Prontos para setorizar (${fila.length})</h2>`;
+  if (!fila.length) h += `<div class="sub" style="text-align:center;padding:14px">Ninguém aguardando. Quando a DEFM marcar "Setorizar", aparece aqui.</div>`;
+  fila.forEach(d => {
+    const sel = ui.movSel[d.id] || "";
+    h += `<div class="efc"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.obs ? " · " + esc(d.obs) : ""}</span></div>
+    <label>Enviar para o setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${sel === s ? "on" : ""}" data-movsel="${d.id}|${s}" style="${cnt(s) === min && sel !== s ? "border-color:#7f9a4f" : ""}">${s}<small style="${cnt(s) === min ? "color:#a9c46a" : ""}">${cnt(s)} efetivos</small></button>`).join("")}</div>
+    <button class="btn" data-setorizar="${d.id}" ${sel ? "" : 'style="opacity:.35"'}>${sel ? "Enviar para o Setor " + sel : "Escolha o setor"}</button></div>`;
+  });
+  h += `</div><div class="card"><h2>Transferência entre setores</h2><div class="sub">Escolha um efetivo e o novo setor. Fica registrado no histórico.</div><button class="btn sec" data-transf>Nova transferência</button></div>
+  <div class="card"><h2>Histórico de movimentações</h2>`;
+  if (!D.mov.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma movimentação ainda.</div>`;
+  D.mov.slice(0, 60).forEach(m => h += movLinha(m));
+  return h + `</div>`;
+}
+const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${esc(m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${esc(m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
+
+/* ===== SOLICITAÇÕES ===== */
+function solCard(s) {
+  const [tn, ic] = TIPO[s.tipo];
+  const stt = s.status === "pend" ? ["pend", ETAPA[s.etapa][1]] : s.status === "ok" ? ["ok", "Aprovada"] : ["rec", "Recusada"];
+  const passos = [["Comando", s.pedido_nome, "pediu"], ...(s.trilha || [])];
+  const prox = FLUXO[s.tipo][FLUXO[s.tipo].indexOf(s.etapa) + 1];
+  const minha = s.status === "pend" && minhaEtapa().includes(s.etapa) && EU.cargo !== "cmd";
+  return `<div class="sol"><div class="t"><span style="font-size:16px">${ic}</span><span class="tp">${tn}</span><span class="st st-${stt[0]}">${stt[1]}</span></div>
+  <div class="d"><b>${esc(s.efetivo_nome)}</b> · Setor ${esc(s.setor)}${s.tipo === "farda" ? ` · ${PAT[s.de_patente]} → <b style="color:var(--acc2)">${PAT[s.para_patente]}</b>` : ""}${s.tipo === "ferias" ? ` · <b style="color:var(--acc2)">${s.dias} dia${s.dias > 1 ? "s" : ""}</b> <span class="m">(${fmt5(iso(s.criado_em))} a ${fmt5(fimFerias(s))})</span>` : ""}</div>
+  ${s.motivo ? `<div class="m">Motivo: ${esc(s.motivo)}</div>` : ""}<div class="m">Pedido por ${esc(s.pedido_nome)} · ${fmt(s.criado_em)}</div>
+  <div class="trilha">${passos.map(p => `<span class="pas ${p[2] === "recusou" ? "no" : p[2] === "aprovou" ? "ok" : ""}"><b>${esc(p[0])}</b> ${esc(p[2])}</span>`).join("<i>›</i>")}${s.status === "pend" ? `<i>›</i><span class="pas agora"><b>${ETAPA[s.etapa][0]}</b> analisando</span>` : ""}</div>
+  ${minha ? `<div class="duo"><button class="btn no" data-resp="${s.id}|rec">Recusar</button><button class="btn ok" data-resp="${s.id}|${prox ? "fwd" : "ok"}">${prox ? "Repassar ao " + ETAPA[prox][0] : "Aprovar"}</button></div>` : ""}</div>`;
+}
+function vSol() {
+  if (EU.cargo === "cmd") {
+    const minhas = D.sol.filter(s => s.setor === EU.setor);
+    let h = `<div class="card"><h2>Nova solicitação</h2><div class="sub">Cada tipo segue o seu caminho até a decisão final.</div>
+    ${Object.entries(TIPO).map(([k, [n, ic]]) => `<button class="opt" data-novasol="${k}"><span class="oi">${ic}</span><span><b>${n}</b><span>${k === "farda" ? "Efetivo e nova patente · Tenente › Adjunto" : k === "punicao" ? "Efetivo e motivo · Tenente › Coronel" : "Efetivo, período e motivo · Tenente › Coronel › Adjunto"}</span></span></button>`).join("")}</div>
+    <div class="card"><h2>Solicitações do setor (${minhas.length})</h2>`;
+    if (!minhas.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma solicitação ainda.</div>`;
+    minhas.forEach(s => h += solCard(s));
+    return h + `</div>`;
+  }
+  const comigo = s => s.status === "pend" && minhaEtapa().includes(s.etapa);
+  const lista = D.sol.filter(s => (ui.solF === "pend" ? comigo(s) : !comigo(s)) && (!ui.solTipo || s.tipo === ui.solTipo));
+  let h = `<div class="seg"><button class="${ui.solF === "pend" ? "on" : ""}" data-solf="pend">Comigo (${D.sol.filter(comigo).length})</button><button class="${ui.solF === "todas" ? "on" : ""}" data-solf="todas">Acompanhar</button></div>
+  <div class="card" style="padding:10px"><div class="grid4">${[["", "Todas"], ["farda", "Farda"], ["punicao", "Punição"], ["ferias", "Férias"]].map(([k, n]) => `<button class="chip ${ui.solTipo === k ? "on" : ""}" data-soltipo="${k}">${n}</button>`).join("")}</div></div><div class="card">`;
+  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma solicitação aqui.</div>`;
+  lista.forEach(s => h += solCard(s));
+  return h + `</div>`;
+}
+function formSol(tipo) {
+  const [tn, ic] = TIPO[tipo]; const l = doSetor(EU.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra));
+  if (!l.length) return toast("Nenhum efetivo no seu setor");
+  ui.fDias = 1;
+  modal(`<div class="mh"><h2>${ic} ${tn}</h2>${X}</div>
+  <label>Efetivo</label><select id="fEf">${l.map(e => `<option value="${e.id}">${esc(e.qra)} · ${PAT[e.patente]}</option>`).join("")}</select>
+  ${tipo === "farda" ? `<label>Nova patente</label><select id="fPat"></select>` : ""}
+  ${tipo === "ferias" ? `<label>Período</label><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${[1, 3, 7].map(n => `<button class="chip ${n === 1 ? "on" : ""}" data-fdias="${n}" style="min-height:46px">${n} dia${n > 1 ? "s" : ""}</button>`).join("")}</div>` : ""}
+  <label>${tipo === "farda" ? "Justificativa (opcional)" : tipo === "punicao" ? "Motivo da punição" : "Motivo das férias"}</label><textarea id="fMot" style="min-height:90px" maxlength="400"></textarea>
+  <button class="btn" data-enviarsol="${tipo}">Enviar solicitação</button>`);
+  if (tipo === "farda") { const upd = () => { const e = D.efetivos.find(x => x.id === document.getElementById("fEf").value); document.getElementById("fPat").innerHTML = PAT.map((p, i) => i > e.patente && i <= 9 ? `<option value="${i}">${p}</option>` : "").join(""); }; document.getElementById("fEf").onchange = upd; upd(); }
+}
+
+/* ===== GERAL ===== */
+function vGeral() {
+  const sem = D.efetivos.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length;
+  const emDefm = D.defm.filter(d => !d.setorizado);
+  let h = `<div class="card"><h2>Exército de Solano · visão geral</h2><div class="stats"><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos nos setores</span></div><div class="stat s-gold"><b>${emDefm.length}</b><span>Na DEFM</span></div><div class="stat s-warn"><b>${emDefm.filter(d => d.nivel === "set").length}</b><span>Aguardando setor</span></div></div>
+  <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div><div class="card"><h2>Setores</h2>`;
+  SETORES.forEach(s => { const l = doSetor(s); const a = l.filter(e => !ferias(e) && status(e.id)[0] === "ativo").length; const pct = l.length ? Math.round(a / l.length * 100) : 0;
+    h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><b>Setor ${s}</b><span class="sub">${l.length} efetivos · <span style="color:var(--okt)">${pct}% ativos</span></span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; });
+  h += `</div>`;
+  if (D.mov.length) { h += `<div class="card"><h2>Últimas movimentações</h2>`; D.mov.slice(0, 4).forEach(m => h += movLinha(m)); h += `</div>`; }
+  return h;
+}
+
+/* ===== PERFIL / CONTAS (ADM) ===== */
+function vPerfil() {
+  let h = `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div><div class="sub">${esc(EU.email)}</div></div>`;
+  if (EU.adm) {
+    const pend = D.contas.filter(c => c.cargo === "pendente"), ok = D.contas.filter(c => c.cargo !== "pendente");
+    h += `<div class="card"><h2>Contas aguardando liberação (${pend.length})</h2>`;
+    if (!pend.length) h += `<div class="sub" style="text-align:center;padding:10px">Ninguém aguardando.</div>`;
+    pend.forEach(c => h += `<div class="conta"><div class="who"><b>${esc(c.qra)}</b><span>${esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · ${fmt(c.criado_em)}</span></div><div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div></div>`);
+    h += `</div><div class="card"><h2>Contas ativas (${ok.length})</h2>`;
+    ok.forEach(c => h += `<div class="row"><div class="who"><b>${esc(c.qra)}${c.user_id === EU.user_id ? ' <span class="sub">(você)</span>' : ""}</b><span>${c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo]}${c.adm ? " · ADM" : ""}</span></div><button class="btn sm sec" data-editconta="${c.user_id}">Editar</button></div>`);
+    h += `</div><div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol, os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>`;
+  }
+  return h + `<div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
+}
+function formConta(id) {
+  const c = D.contas.find(x => x.user_id === id); ui.conta = { cargo: c.cargo === "pendente" ? "cmd" : c.cargo, funcao: c.funcao || "1CMD", setor: c.setor || "Sul", adm: c.adm };
+  const desenha = () => {
+    const k = ui.conta;
+    document.getElementById("sheet").innerHTML = `<div class="mh"><h2>${esc(c.qra)}</h2>${X}</div><div class="sub">${esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""}</div>
+    <label>Cargo</label><div class="chips">${["defm", "cmd", "tengen", "celgen", "adjunto", "federal"].map(x => `<button class="chip ${k.cargo === x ? "on" : ""}" data-ccargo="${x}">${CARGO_NOME[x]}</button>`).join("")}</div>
+    ${k.cargo === "cmd" ? `<label>Função</label><div class="grid4" style="grid-template-columns:1fr 1fr">${["1CMD", "2CMD"].map(f => `<button class="chip ${k.funcao === f ? "on" : ""}" data-cfun="${f}">${f === "1CMD" ? "1º Comando" : "2º Comando"}</button>`).join("")}</div>
+    <label>Setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${k.setor === s ? "on" : ""}" data-cset="${s}">${s}</button>`).join("")}</div>` : ""}
+    <label>Administrador</label><div class="grid4" style="grid-template-columns:1fr 1fr"><button class="chip ${!k.adm ? "on" : ""}" data-cadm="0">Não</button><button class="chip ${k.adm ? "on" : ""}" data-cadm="1">Sim · gerencia contas</button></div>
+    <button class="btn" data-salvarconta="${id}">Salvar</button>${id !== EU.user_id && c.cargo !== "pendente" ? `<button class="btn sec" data-remconta="${id}">Remover acesso</button>` : ""}`;
+  };
+  ui.contaDesenha = desenha; modal(""); desenha();
+}
+
+/* ===== render ===== */
+function render() {
+  const r = document.getElementById("root");
+  const telas = { config: vConfig, login: vLogin, pendente: vPendente, erro: vErro };
+  if (telas[ui.fase]) { r.innerHTML = telas[ui.fase](); return; }
+  if (ui.fase !== "pronto") { r.innerHTML = `<div class="loading">Carregando…</div>`; return; }
+  const A = abas(); if (ui.tab !== "perfil" && !A.includes(ui.tab)) ui.tab = A.includes("geral") ? "geral" : A[0];
+  const y = window.scrollY;
+  r.innerHTML = header() + `<main class="wrap ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil }[ui.tab]()}</main>` + nav();
+  if (render.ult === ui.tab) window.scrollTo(0, y); render.ult = ui.tab;
+}
+function toast(t) { const e = document.getElementById("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 2600); }
+function modal(html) { document.getElementById("sheet").innerHTML = html; document.getElementById("modal").classList.add("show"); }
+function fechar() { document.getElementById("modal").classList.remove("show"); }
+document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") fechar(); });
+function relModal(t, txt) { modal(`<div class="mh"><h2>${t}</h2>${X}</div><div class="sub" style="margin-bottom:8px">Copie e cole no Discord.</div><textarea class="rel" id="relTxt" readonly>${esc(txt)}</textarea><button class="btn" data-copiar>Copiar</button>`); }
+async function rodar(p, ok) { // executa no banco e recarrega
+  const { data, error } = await p;
+  if (error) { toast("Erro: " + (error.message || error)); try { await carregar(); } catch (e) { } render(); return null; }
+  if (ok) toast(typeof ok === "function" ? ok(data) : ok);
+  return data ?? true;
+}
+async function recarregarTudo() { try { await carregar(); ui.ultCarga = Date.now(); } catch (e) { } render(); }
+
+/* ===== relatórios ===== */
+function txtPresenca() {
+  const l = doSetor(ui.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra)); const g = v => l.filter(e => !ferias(e) && ui.sel[e.id] === v);
+  const fer = l.filter(e => ferias(e)), nm = l.filter(e => !ui.sel[e.id] && !ferias(e));
+  let s = `**📋 LISTA DE PRESENÇA · SETOR ${ui.setor.toUpperCase()}**\n**Roubo do Arsenal · ${ui.hora}h · ${fmt(ui.data)}**\n`;
+  [["p", "🟢 Presentes"], ["j", "🟡 Justificados"], ["o", "🔴 Off"]].forEach(([v, t]) => { const x = g(v); s += `\n${t} (${x.length})\n` + (x.length ? x.map(e => "• " + e.qra).join("\n") + "\n" : "—\n"); });
+  if (fer.length) s += `\n🔵 Férias (${fer.length})\n` + fer.map(e => "• " + e.qra).join("\n") + "\n";
+  if (nm.length) s += `\n⚪ Não marcados (${nm.length})\n` + nm.map(e => "• " + e.qra).join("\n") + "\n";
+  return s + `\n**Total: ${g("p").length}/${l.length} presentes**\n\n— ${EU.qra} · ${cargoLinha()}`;
+}
+function txtDefm() {
+  const a = D.defm.filter(d => !d.setorizado && (!ui.defmF || d.nivel === ui.defmF));
+  let s = `**📋 RELATÓRIO DEFM · ${fmt(hoje())}**\n**Exército de Solano**\nEfetivos em formação: **${a.length}**\n`;
+  [["set", "🟡 Setorizar"], ["ava", "🟢 Avançado"], ["ini", "⚪ Iniciante"]].forEach(([n, t]) => { const l = a.filter(d => d.nivel === n).sort((x, y) => x.qra.localeCompare(y.qra)); if (!l.length) return; s += `\n${t} (${l.length})\n` + l.map(d => `• ${d.qra} - ${d.dc || "sem DC"} - ${dias(d.entrada)} dias`).join("\n") + "\n"; });
+  return s + `\n— ${EU.qra} · ${cargoLinha()}`;
+}
+
+/* ===== ações ===== */
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (d.modo) { ui.modo = d.modo; ui.erroLogin = ""; return render(); }
+  if (d.sair !== undefined) { await sb.auth.signOut(); location.reload(); return; }
+  if (d.recarregar !== undefined) return entrar();
+  if (d.fechar !== undefined) return fechar();
+  if (d.tab) { ui.tab = d.tab; render(); window.scrollTo(0, 0); if (!ui.sujo && Date.now() - (ui.ultCarga || 0) > 5000) { ui.ultCarga = Date.now(); await recarregarTudo(); } return; }
+  if (d.perfil !== undefined) {
+    ui.tab = "perfil"; render(); window.scrollTo(0, 0);
+    if (EU.adm) { const { data } = await sb.from("rc_contas").select("*").order("criado_em"); if (data) { D.contas = data; render(); } }
+    return;
+  }
+  if (d.copiar !== undefined) { const t = document.getElementById("relTxt"); try { await navigator.clipboard.writeText(t.value); toast("✓ Copiado — é só colar no Discord"); fechar(); } catch (er) { t.focus(); t.select(); toast("Selecione o texto e copie"); } return; }
+  // DEFM
+  if (d.defmf !== undefined) { ui.defmF = ui.defmF === d.defmf ? "" : d.defmf; return render(); }
+  if (d.novodefm !== undefined) return formDefm();
+  if (d.editdefm) return formDefm(d.editdefm);
+  if (d.reldefm !== undefined) return relModal("Relatório DEFM", txtDefm());
+  if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : "✓ Nível atualizado"); }
+  if (d.salvardefm !== undefined) {
+    const v = id => document.getElementById(id).value.trim(); const dados = { qra: v("dQra"), dc: v("dDc"), entrada: v("dEnt") || hoje(), recrutado_por: v("dRec"), obs: v("dObs") };
+    if (!dados.qra) return toast("Informe o QRA"); fechar();
+    if (await rodar(d.salvardefm ? sb.from("rc_defm").update(dados).eq("id", d.salvardefm) : sb.from("rc_defm").insert(dados), d.salvardefm ? "✓ Atualizado" : "✓ Efetivo cadastrado")) await recarregarTudo();
+    return;
+  }
+  if (d.apagardefm) { if (!confirm("Apagar este efetivo da DEFM?")) return; fechar(); if (await rodar(sb.from("rc_defm").delete().eq("id", d.apagardefm), "Efetivo apagado")) await recarregarTudo(); return; }
+  // Setores e presença
+  if (d.ssub) { ui.setSub = d.ssub; render(); return window.scrollTo(0, 0); }
+  if (d.setor) { ui.setor = d.setor; ui.sujo = false; return render(); }
+  if (d.hora) { ui.hora = +d.hora; ui.sujo = false; return render(); }
+  if (d.pr) { const [id, v] = d.pr.split("|"); if (ui.sel[id] === v) delete ui.sel[id]; else ui.sel[id] = v; ui.sujo = true; return render(); }
+  if (d.todos !== undefined) { doSetor(ui.setor).filter(x => !ferias(x)).forEach(x => ui.sel[x.id] = "p"); ui.sujo = true; return render(); }
+  if (d.relpres !== undefined) return relModal("Relatório de presença", txtPresenca());
+  if (d.salvarpres !== undefined) {
+    if (!ui.sujo) return; const { data, hora, setor } = ui;
+    const linhas = Object.entries(ui.sel).map(([efetivo_id, status]) => ({ data, hora, setor, efetivo_id, status, marcado_por: EU.qra }));
+    const del = await sb.from("rc_presencas").delete().eq("data", data).eq("hora", hora).eq("setor", setor);
+    if (del.error) return toast("Erro: " + del.error.message);
+    if (linhas.length && !(await rodar(sb.from("rc_presencas").insert(linhas)))) return;
+    D.pres = D.pres.filter(p => !(p.data === data && p.hora === hora && p.setor === setor)).concat(linhas); ui.sujo = false; render();
+    return toast(`✓ Lista salva · ${setor} ${hora}h`);
+  }
+  // Movimentação
+  if (d.movsel) { const [id, s] = d.movsel.split("|"); ui.movSel[id] = ui.movSel[id] === s ? "" : s; return render(); }
+  if (d.setorizar) { const s = ui.movSel[d.setorizar]; if (!s) return; const x = D.defm.find(y => y.id === d.setorizar); if (await rodar(sb.rpc("rc_setorizar", { p_defm: d.setorizar, p_setor: s }), `✓ ${x.qra} enviado para o Setor ${s}`)) await recarregarTudo(); return; }
+  if (d.transf !== undefined) {
+    ui.trSetor = "";
+    modal(`<div class="mh"><h2>Transferência</h2>${X}</div><label>Efetivo</label><select id="tEf">${D.efetivos.slice().sort((a, b) => a.qra.localeCompare(b.qra)).map(x => `<option value="${x.id}">${esc(x.qra)} · ${x.setor}</option>`).join("")}</select>
+    <label>Novo setor</label><div class="grid4">${SETORES.map(s => `<button class="chip" data-trset="${s}">${s}</button>`).join("")}</div><label>Motivo</label><input id="tMot" placeholder="Opcional"><button class="btn" data-transferir>Transferir</button>`);
+    return;
+  }
+  if (d.trset) { ui.trSetor = d.trset; b.parentNode.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); return; }
+  if (d.transferir !== undefined) { if (!ui.trSetor) return toast("Escolha o novo setor"); const id = document.getElementById("tEf").value; fechar(); if (await rodar(sb.rpc("rc_transferir", { p_efetivo: id, p_setor: ui.trSetor, p_motivo: document.getElementById("tMot")?.value || "" }), "✓ Transferência registrada")) await recarregarTudo(); return; }
+  // Solicitações
+  if (d.solf) { ui.solF = d.solf; return render(); }
+  if (d.soltipo !== undefined) { ui.solTipo = ui.solTipo === d.soltipo ? "" : d.soltipo; return render(); }
+  if (d.novasol) return formSol(d.novasol);
+  if (d.fdias) { ui.fDias = +d.fdias; b.parentNode.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); return; }
+  if (d.enviarsol) {
+    const t = d.enviarsol, ef = document.getElementById("fEf").value, mot = document.getElementById("fMot").value.trim();
+    if (t !== "farda" && !mot) return toast("Informe o motivo");
+    const para = t === "farda" ? +document.getElementById("fPat").value : null; if (t === "farda" && !para) return toast("Escolha a nova patente");
+    fechar(); if (await rodar(sb.rpc("rc_solicitar", { p_tipo: t, p_efetivo: ef, p_para: para, p_dias: t === "ferias" ? ui.fDias : null, p_motivo: mot }), "✓ Solicitação enviada")) await recarregarTudo(); return;
+  }
+  if (d.resp) { const [id, a] = d.resp.split("|"); if (a === "rec" && !confirm("Recusar esta solicitação?")) return; if (await rodar(sb.rpc("rc_responder", { p_id: id, p_acao: a }), a === "fwd" ? "✓ Repassada" : a === "ok" ? "✓ Aprovada" : "Solicitação recusada")) await recarregarTudo(); return; }
+  // Contas (ADM)
+  if (d.editconta) return formConta(d.editconta);
+  if (d.ccargo) { ui.conta.cargo = d.ccargo; return ui.contaDesenha(); }
+  if (d.cfun) { ui.conta.funcao = d.cfun; return ui.contaDesenha(); }
+  if (d.cset) { ui.conta.setor = d.cset; return ui.contaDesenha(); }
+  if (d.cadm) { ui.conta.adm = d.cadm === "1"; return ui.contaDesenha(); }
+  if (d.salvarconta) { const k = ui.conta; fechar(); if (await rodar(sb.rpc("rc_definir_conta", { p_user: d.salvarconta, p_cargo: k.cargo, p_funcao: k.cargo === "cmd" ? k.funcao : null, p_setor: k.cargo === "cmd" ? k.setor : null, p_adm: k.adm }), "✓ Conta atualizada")) await recarregarTudo(); return; }
+  if (d.remconta) { if (!confirm("Remover o acesso desta conta?")) return; fechar(); if (await rodar(sb.rpc("rc_remover_conta", { p_user: d.remconta }), "Acesso removido")) await recarregarTudo(); return; }
+  if (d.importar !== undefined) { b.disabled = true; b.textContent = "Importando…"; const r = await rodar(sb.rpc("rc_importar"), x => "✓ " + x); if (r) await recarregarTudo(); else { b.disabled = false; b.textContent = "Importar dados antigos"; } return; }
+});
+document.addEventListener("change", async e => { if (e.target.id === "pData") { ui.data = e.target.value || hoje(); ui.sujo = false; await carregarDia(); render(); } });
+document.addEventListener("submit", async e => {
+  if (e.target.id !== "fLogin") return; e.preventDefault();
+  const v = id => (document.getElementById(id)?.value || "").trim(), err = document.getElementById("lErr"), falha = m => { ui.erroLogin = m; err.textContent = m; };
+  const email = v("lEmail").toLowerCase(), senha = document.getElementById("lSenha").value;
+  if (senha.length < 6) return falha("A senha precisa ter pelo menos 6 caracteres.");
+  if (ui.modo === "criar") {
+    const qra = v("lQra"), dc = v("lDc"); if (!qra) return falha("Informe o QRA.");
+    err.textContent = "Criando conta…";
+    const { data, error } = await sb.auth.signUp({ email, password: senha, options: { data: { qra, dc } } });
+    if (error) return falha(/registered|exists/i.test(error.message) ? "Já existe uma conta com esse e-mail. Use Entrar." : error.message);
+    if (!data.session) { ui.modo = "entrar"; ui.erroLogin = "Conta criada! Confirme pelo link enviado ao seu e-mail e depois entre."; return render(); }
+  } else {
+    err.textContent = "Entrando…";
+    const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+    if (error) return falha(/invalid login/i.test(error.message) ? "E-mail ou senha incorretos." : /confirm/i.test(error.message) ? "Confirme o seu e-mail pelo link enviado antes de entrar." : error.message);
+  }
+  ui.erroLogin = ""; entrar();
+});
+
+/* ===== início ===== */
+async function entrar() {
+  ui.fase = "carregando"; render();
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { ui.fase = "login"; return render(); }
+    await carregar();
+    if (!EU) { const m = session.user.user_metadata || {}; const r = await sb.rpc("rc_registrar", { p_qra: m.qra || String(session.user.email).split("@")[0], p_dc: m.dc || "" }); if (r.error) throw r.error; await carregar(); }
+    ui.fase = EU.cargo === "pendente" ? "pendente" : "pronto"; render();
+  } catch (er) { ui.fase = "erro"; ui.erro = er.message || String(er); render(); }
+}
+async function boot() {
+  if (!sb) { ui.fase = "config"; return render(); }
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) entrar(); else { ui.fase = "login"; render(); }
+}
+let saiu = 0;
+document.addEventListener("visibilitychange", async () => { if (document.hidden) { saiu = Date.now(); return; } if (ui.fase === "pronto" && Date.now() - saiu > 30000 && !ui.sujo) await recarregarTudo(); });
+if ("serviceWorker" in navigator) {
+  let rec = false; const tinha = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (tinha && !rec) { rec = true; location.reload(); } });
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => { }));
+}
+boot();
