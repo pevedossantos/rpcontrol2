@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "5";
+const VERSAO = "6";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -116,31 +116,32 @@ const vConfig = () => `<div class="login"><div class="card"><h2>Configuração</
 function header() {
   const pend = ehAdm() ? D.contas.filter(c => c.cargo === "pendente").length : 0;
   return `<header><div class="wrap top"><button class="me" data-perfil><div class="av">${esc(iniciais(EU.qra))}</div><div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
-  ${ehAdm() ? `<button class="ico adm ${ui.tab === "admin" ? "on" : ""}" data-admin title="Administração"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/><path d="M9.5 12.5 11 14l3.5-3.5"/></svg>${pend ? `<span class="nb">${pend}</span>` : ""}</button>` : ""}
-  <button class="ico" data-sair title="Sair">${svg("sair")}</button></div></header>`;
+  ${ehAdm() ? `<button class="ico adm ${ui.tab === "admin" ? "on" : ""}" data-admin title="Administração"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/><path d="M9.5 12.5 11 14l3.5-3.5"/></svg><span class="lbl">Administração</span>${pend ? `<span class="nb">${pend}</span>` : ""}</button>` : ""}
+  <button class="ico sair" data-sair title="Sair">${svg("sair")}<span class="lbl">Sair</span></button></div></header>`;
 }
 function nav() {
-  const A = abas(); if (A.length < 2) return "";
+  const A = abas(); if (A.length < 2) return `<nav class="vazio"></nav>`;
   const N = { defm: "DEFM", setores: EU.cargo === "cmd" ? "Meu setor" : "Setores", mov: "Movimentação", sol: "Solicitações", geral: "Geral" };
   const pend = D.sol.filter(s => s.status === "pend" && minhaEtapa().includes(s.etapa)).length;
-  return `<nav><div class="in">${A.map(k => `<button class="${ui.tab === k ? "on" : ""}" data-tab="${k}">${svg(k)}${N[k]}${k === "sol" && pend && EU.cargo !== "cmd" ? `<span class="nb">${pend}</span>` : ""}</button>`).join("")}</div></nav>`;
+  const C = { mov: "Movim.", sol: "Pedidos" };
+  return `<nav><div class="in">${A.map(k => `<button class="${ui.tab === k ? "on" : ""}" data-tab="${k}">${svg(k)}<span class="nl${C[k] ? " longo" : ""}">${N[k]}</span>${C[k] ? `<span class="nc">${C[k]}</span>` : ""}${k === "sol" && pend && EU.cargo !== "cmd" ? `<span class="nb">${pend}</span>` : ""}</button>`).join("")}</div></nav>`;
 }
 
 /* ===== DEFM ===== */
 function vDefm() {
   const ativos = D.defm.filter(d => !d.setorizado); const c = n => ativos.filter(d => d.nivel === n).length;
   const lista = ativos.filter(d => !ui.defmF || d.nivel === ui.defmF).sort((a, b) => "setavaini".indexOf(a.nivel) - "setavaini".indexOf(b.nivel) || a.qra.localeCompare(b.qra));
-  let h = `<div class="card"><div class="hrow"><h2>DEFM · Efetivos em formação</h2><button class="btn sm" data-novodefm>${svg("mais")}Cadastrar</button></div>
+  let h = `<div class="lay"><div class="lay-a"><div class="card"><div class="hrow"><h2>DEFM · Efetivos em formação</h2><button class="btn sm" data-novodefm>${svg("mais")}Cadastrar</button></div>
   <div class="grid4">${[["", "Todos", ativos.length], ["ini", "Iniciante", c("ini")], ["ava", "Avançado", c("ava")], ["set", "Setorizar", c("set")]].map(([k, n, v]) => `<button class="chip ${ui.defmF === k ? "on" : ""}" data-defmf="${k}"><b style="font-size:17px">${v}</b><small>${n}</small></button>`).join("")}</div></div>
   <button class="btn sec" style="margin:0 0 12px" data-impdefm>${svg("planilha")}Importar planilha do Excel</button>
-  ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}<div class="card">`;
-  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:16px">${ativos.length ? "Nenhum efetivo neste filtro." : "Nenhum efetivo cadastrado. Toque em Cadastrar."}</div>`;
+  ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}</div><div class="lay-b"><div class="card"><h2 class="so-pc">${{ "": "Todos", ini: "Iniciante", ava: "Avançado", set: "Setorizar" }[ui.defmF || ""]} (${lista.length})</h2><div class="grade">`;
+  if (!lista.length) h += `<div class="sub vazia">${ativos.length ? "Nenhum efetivo neste filtro." : "Nenhum efetivo cadastrado. Toque em Cadastrar."}</div>`;
   lista.forEach(d => {
     h += `<div class="efc"><button class="efbtn" data-editdefm="${d.id}"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.recrutado_por ? " · recrutado por " + esc(d.recrutado_por) : ""}</span>${d.obs ? `<span>${esc(d.obs)}</span>` : ""}</div></button>
     <div class="niv">${["ini", "ava", "set"].map(n => `<button class="${n} ${d.nivel === n ? "on" : ""}" data-niv="${d.id}|${n}">${NIV[n]}</button>`).join("")}</div>
     ${d.nivel === "set" ? `<div class="aviso">Pronto para setorizar · aguardando o Tenente</div>` : ""}</div>`;
   });
-  return h + `</div>`;
+  return h + `</div></div></div></div>`;
 }
 /* ===== Importar planilha (Excel .xlsx ou .csv) — leitura feita aqui no navegador ===== */
 async function lerZip(buf) {
@@ -248,33 +249,34 @@ function formDefm(id) {
 /* ===== SETORES ===== */
 function vSetores() {
   if (EU.cargo === "cmd") ui.setor = EU.setor;
-  let h = `<div class="seg"><button class="${ui.setSub === "efetivos" ? "on" : ""}" data-ssub="efetivos">Efetivos</button><button class="${ui.setSub === "presenca" ? "on" : ""}" data-ssub="presenca">Lista de presença</button></div>`;
+  let h = `<div class="topo-pc"><div class="seg"><button class="${ui.setSub === "efetivos" ? "on" : ""}" data-ssub="efetivos">Efetivos</button><button class="${ui.setSub === "presenca" ? "on" : ""}" data-ssub="presenca">Lista de presença</button></div>`;
   h += EU.cargo === "cmd" ? `<div class="card" style="padding:12px 15px"><div class="sub">Você é responsável pelo</div><b style="color:var(--acc2);letter-spacing:1px">SETOR ${esc(EU.setor).toUpperCase()}</b> <span class="sub">· ${doSetor(EU.setor).length} efetivos</span></div>`
     : `<div class="card" style="padding:10px"><div class="grid4">${SETORES.map(s => `<button class="chip ${ui.setor === s ? "on" : ""}" data-setor="${s}">${s}<small>${doSetor(s).length} efetivos</small></button>`).join("")}</div></div>`;
+  h += `</div>`;
   return h + (ui.setSub === "presenca" ? vPresenca() : vEfetivos());
 }
 function vEfetivos() {
   const l = doSetor(ui.setor); const sem = l.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length; const nf = l.length - sem.length;
   const ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
-  let h = `<div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
-  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${pode("editar_efetivos") ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${pode("editar_efetivos") && l.length ? `<div class="sub" style="margin:-6px 0 4px">Toque em um efetivo para editar.</div>` : ""}`;
+  let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
+  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div></div><div class="lay-b"><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${pode("editar_efetivos") ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${pode("editar_efetivos") && l.length ? `<div class="sub" style="margin:-6px 0 4px"><span class="so-cel">Toque</span><span class="so-pc">Clique</span> em um efetivo para editar.</div>` : ""}`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
     const s = status(e.id), fe = ferias(e);
-    h += `<div class="row" ${pode("editar_efetivos") ? `data-editef="${e.id}" style="cursor:pointer"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
+    h += `<div class="row${pode("editar_efetivos") ? " clic" : ""}" ${pode("editar_efetivos") ? `data-editef="${e.id}"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
   });
-  return h + `</div>`;
+  return h + `</div></div></div>`;
 }
 function vPresenca() {
   carregarSel();
   const l = doSetor(ui.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra));
   const feitos = new Set(D.pres.filter(p => p.data === ui.data && p.setor === ui.setor).map(p => p.hora));
   const n = v => Object.values(ui.sel).filter(x => x === v).length;
-  let h = `<div class="card"><h2>Roubo do Arsenal</h2><label style="margin-top:0">Data</label><input type="date" id="pData" value="${ui.data}" max="${hoje()}" style="text-align:center;font-weight:600">
+  const rel = cls => `<button class="btn dc ${cls}" style="margin:0 0 12px" data-relpres>${svg("rel")}Relatório de presença para o Discord</button>`;
+  let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Roubo do Arsenal</h2><label style="margin-top:0">Data</label><input type="date" id="pData" value="${ui.data}" max="${hoje()}" style="text-align:center;font-weight:600">
   <label>Evento</label><div class="grid5">${HORAS.map(x => `<button class="chip ${ui.hora === x ? "on" : ""}" data-hora="${x}">${x}h${feitos.has(x) ? '<i class="dot"></i>' : ""}</button>`).join("")}</div>
   <div class="sub" style="margin-top:8px"><span class="dot" style="position:static;display:inline-block;margin-right:5px"></span>evento com lista já salva</div></div>
-  <button class="btn dc" style="margin:0 0 12px" data-relpres>${svg("rel")}Relatório de presença para o Discord</button>
-  <div class="card"><div class="hrow"><h2>Setor ${esc(ui.setor)} · ${ui.hora}h</h2>${l.length ? `<button class="btn sm sec" data-todos>Todos presentes</button>` : ""}</div>`;
+  ${rel("so-pc")}</div><div class="lay-b"><div class="card"><div class="hrow"><h2>Setor ${esc(ui.setor)} · ${ui.hora}h</h2>${l.length ? `<button class="btn sm sec" data-todos>Todos presentes</button>` : ""}</div>`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.forEach(e => {
     const v = ui.sel[e.id] || "", fe = ferias(e);
@@ -282,7 +284,7 @@ function vPresenca() {
     h += `<div class="row"><div class="who"><b>${esc(e.qra)}</b><span>${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
     <div class="pres"><button class="p ${v === "p" ? "on" : ""}" data-pr="${e.id}|p">P</button><button class="j ${v === "j" ? "on" : ""}" data-pr="${e.id}|j">J</button><button class="o ${v === "o" ? "on" : ""}" data-pr="${e.id}|o">OFF</button></div></div>`;
   });
-  h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>
+  h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>${rel("so-cel")}</div></div>
   <div class="acao"><div class="in"><div class="info"><small>${fmt5(ui.data)} · ${ui.hora}h · Setor ${esc(ui.setor)}</small><b><span style="color:var(--okt)">${n("p")} P</span> · <span style="color:#f0cf6a">${n("j")} J</span> · <span style="color:#f09a8c">${n("o")} OFF</span></b></div>${marcaSetor(ui.setor) ? `<button class="btn" data-salvarpres ${ui.sujo ? "" : 'style="opacity:.35"'}>Salvar</button>` : `<span class="sub" style="max-width:110px">Só leitura</span>`}</div></div>`;
   return h;
 }
@@ -290,7 +292,7 @@ function vPresenca() {
 /* ===== MOVIMENTAÇÃO ===== */
 function vMov() {
   const fila = D.defm.filter(d => d.nivel === "set" && !d.setorizado); const cnt = s => doSetor(s).length; const min = Math.min(...SETORES.map(cnt));
-  let h = `<div class="card"><h2>Prontos para setorizar (${fila.length})</h2>`;
+  let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Prontos para setorizar (${fila.length})</h2>`;
   if (!fila.length) h += `<div class="sub" style="text-align:center;padding:14px">Ninguém aguardando. Quando a DEFM marcar "Setorizar", aparece aqui.</div>`;
   fila.forEach(d => {
     const sel = ui.movSel[d.id] || "";
@@ -298,11 +300,11 @@ function vMov() {
     <label>Enviar para o setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${sel === s ? "on" : ""}" data-movsel="${d.id}|${s}" style="${cnt(s) === min && sel !== s ? "border-color:#7f9a4f" : ""}">${s}<small style="${cnt(s) === min ? "color:#a9c46a" : ""}">${cnt(s)} efetivos</small></button>`).join("")}</div>
     ${pode("setorizar") ? `<button class="btn" data-setorizar="${d.id}" ${sel ? "" : 'style="opacity:.35"'}>${sel ? "Enviar para o Setor " + sel : "Escolha o setor"}</button>` : ""}</div>`;
   });
-  h += `</div><div class="card"><h2>Transferência entre setores</h2><div class="sub">Escolha um efetivo e o novo setor. Fica registrado no histórico.</div>${pode("setorizar") ? `<button class="btn sec" data-transf>Nova transferência</button>` : `<div class="sub" style="margin-top:8px">Seu cargo não pode transferir.</div>`}</div>
-  <div class="card"><h2>Histórico de movimentações</h2>`;
+  h += `</div><div class="card"><h2>Transferência entre setores</h2><div class="sub">Escolha um efetivo e o novo setor. Fica registrado no histórico.</div>${pode("setorizar") ? `<button class="btn sec" data-transf>Nova transferência</button>` : `<div class="sub" style="margin-top:8px">Seu cargo não pode transferir.</div>`}</div></div>
+  <div class="lay-b"><div class="card"><h2>Histórico de movimentações</h2>`;
   if (!D.mov.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma movimentação ainda.</div>`;
   D.mov.slice(0, 60).forEach(m => h += movLinha(m));
-  return h + `</div>`;
+  return h + `</div></div></div>`;
 }
 const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${esc(m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${esc(m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
 
@@ -333,20 +335,20 @@ function solCard(s) {
 function vSol() {
   if (EU.cargo === "cmd") {
     const minhas = D.sol.filter(s => s.setor === EU.setor);
-    let h = `<div class="card"><h2>Nova solicitação</h2><div class="sub">Cada tipo segue o seu caminho até a decisão final.</div>
+    let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Nova solicitação</h2><div class="sub">Cada tipo segue o seu caminho até a decisão final.</div>
     ${Object.entries(TIPO).map(([k, [n, ic]]) => `<button class="opt" data-novasol="${k}"><span class="oi">${ic}</span><span><b>${n}</b><span>${k === "farda" ? "Efetivo e nova patente · Tenente › Adjunto" : k === "punicao" ? "Efetivo e motivo · Tenente › Coronel" : "Efetivo, período e motivo · Tenente › Coronel › Adjunto"}</span></span></button>`).join("")}</div>
-    <div class="card"><h2>Solicitações do setor (${minhas.length})</h2>`;
-    if (!minhas.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma solicitação ainda.</div>`;
+    </div><div class="lay-b"><div class="card"><h2>Solicitações do setor (${minhas.length})</h2>`;
+    if (!minhas.length) h += `<div class="sub vazia">Nenhuma solicitação ainda.</div>`;
     minhas.forEach(s => h += solCard(s));
-    return h + `</div>`;
+    return h + `</div></div></div>`;
   }
   const comigo = s => s.status === "pend" && minhaEtapa().includes(s.etapa);
   const lista = D.sol.filter(s => (ui.solF === "pend" ? comigo(s) : !comigo(s)) && (!ui.solTipo || s.tipo === ui.solTipo));
-  let h = `<div class="seg"><button class="${ui.solF === "pend" ? "on" : ""}" data-solf="pend">Comigo (${D.sol.filter(comigo).length})</button><button class="${ui.solF === "todas" ? "on" : ""}" data-solf="todas">Acompanhar</button></div>
-  <div class="card" style="padding:10px"><div class="grid4">${[["", "Todas"], ["farda", "Farda"], ["punicao", "Punição"], ["ferias", "Férias"]].map(([k, n]) => `<button class="chip ${ui.solTipo === k ? "on" : ""}" data-soltipo="${k}">${n}</button>`).join("")}</div></div><div class="card">`;
-  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma solicitação aqui.</div>`;
+  let h = `<div class="topo-pc"><div class="seg"><button class="${ui.solF === "pend" ? "on" : ""}" data-solf="pend">Comigo (${D.sol.filter(comigo).length})</button><button class="${ui.solF === "todas" ? "on" : ""}" data-solf="todas">Acompanhar</button></div>
+  <div class="card" style="padding:10px"><div class="grid4">${[["", "Todas"], ["farda", "Farda"], ["punicao", "Punição"], ["ferias", "Férias"]].map(([k, n]) => `<button class="chip ${ui.solTipo === k ? "on" : ""}" data-soltipo="${k}">${n}</button>`).join("")}</div></div></div><div class="card"><div class="grade">`;
+  if (!lista.length) h += `<div class="sub vazia">Nenhuma solicitação aqui.</div>`;
   lista.forEach(s => h += solCard(s));
-  return h + `</div>`;
+  return h + `</div></div>`;
 }
 function formSol(tipo) {
   const [tn, ic] = TIPO[tipo]; const l = doSetor(EU.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra));
@@ -365,13 +367,13 @@ function formSol(tipo) {
 function vGeral() {
   const sem = D.efetivos.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length;
   const emDefm = D.defm.filter(d => !d.setorizado);
-  let h = `<div class="card"><h2>Exército de Solano · visão geral</h2><div class="stats"><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos nos setores</span></div><div class="stat s-gold"><b>${emDefm.length}</b><span>Na DEFM</span></div><div class="stat s-warn"><b>${emDefm.filter(d => d.nivel === "set").length}</b><span>Aguardando setor</span></div></div>
-  <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div><div class="card"><h2>Setores</h2>`;
+  let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Exército de Solano · visão geral</h2><div class="stats"><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos nos setores</span></div><div class="stat s-gold"><b>${emDefm.length}</b><span>Na DEFM</span></div><div class="stat s-warn"><b>${emDefm.filter(d => d.nivel === "set").length}</b><span>Aguardando setor</span></div></div>
+  <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div></div><div class="lay-b"><div class="card"><h2>Setores</h2>`;
   SETORES.forEach(s => { const l = doSetor(s); const a = l.filter(e => !ferias(e) && status(e.id)[0] === "ativo").length; const pct = l.length ? Math.round(a / l.length * 100) : 0;
     h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><b>Setor ${s}</b><span class="sub">${l.length} efetivos · <span style="color:var(--okt)">${pct}% ativos</span></span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; });
   h += `</div>`;
   if (D.mov.length) { h += `<div class="card"><h2>Últimas movimentações</h2>`; D.mov.slice(0, 4).forEach(m => h += movLinha(m)); h += `</div>`; }
-  return h;
+  return h + `</div></div>`;
 }
 
 /* ===== PERFIL / CONTAS (ADM) ===== */
@@ -398,9 +400,9 @@ function vAdmContas() {
   const grupo = c => c.cargo === "pendente" ? "aguardando" : c.bloqueado ? "bloqueadas" : "ativas";
   const n = g => D.contas.filter(c => grupo(c) === g).length;
   const lista = D.contas.filter(c => grupo(c) === f && (!q || slug(c.qra).includes(q) || slug(c.dc).includes(q) || (c.email || "").toLowerCase().includes(q)));
-  let h = `<div class="card" style="padding:12px"><input id="admBusca" type="search" placeholder="Buscar por QRA, DC ou e-mail" value="${esc(ui.admQ || "")}" autocapitalize="none" autocorrect="off">
-  <div class="grid4" style="grid-template-columns:repeat(3,1fr);margin-top:10px">${[["aguardando", "Aguardando"], ["ativas", "Ativas"], ["bloqueadas", "Bloqueadas"]].map(([k, t]) => `<button class="chip ${f === k ? "on" : ""}" data-admf="${k}"><b style="font-size:17px">${n(k)}</b><small>${t}</small></button>`).join("")}</div></div><div class="card">`;
-  if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhuma conta aqui.</div>`;
+  let h = `<div class="card" style="padding:12px"><div class="busca-pc"><input id="admBusca" type="search" placeholder="Buscar por QRA, DC ou e-mail" value="${esc(ui.admQ || "")}" autocapitalize="none" autocorrect="off">
+  <div class="grid4" style="grid-template-columns:repeat(3,1fr);margin-top:10px">${[["aguardando", "Aguardando"], ["ativas", "Ativas"], ["bloqueadas", "Bloqueadas"]].map(([k, t]) => `<button class="chip ${f === k ? "on" : ""}" data-admf="${k}"><b style="font-size:17px">${n(k)}</b><small>${t}</small></button>`).join("")}</div></div></div><div class="card"><div class="grade">`;
+  if (!lista.length) h += `<div class="sub vazia">Nenhuma conta aqui.</div>`;
   lista.forEach(c => {
     const eu = c.user_id === EU.user_id, interno = (c.email || "").endsWith("@" + DOMINIO_USUARIO);
     h += `<div class="conta${c.bloqueado ? " bloq" : ""}"><div class="who"><b>${esc(c.qra)}${eu ? ' <span class="sub">(você)</span>' : ""}</b>
@@ -409,11 +411,11 @@ function vAdmContas() {
     ${c.cargo === "pendente" ? `<div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div>`
       : `<div class="acoes"><button class="btn sm sec" data-editconta="${c.user_id}">Cargo</button>${eu ? "" : `<button class="btn sm sec" data-senhaconta="${c.user_id}">Senha</button><button class="btn sm ${c.bloqueado ? "ok" : "no"}" data-bloq="${c.user_id}|${c.bloqueado ? 0 : 1}">${c.bloqueado ? "Desbloquear" : "Bloquear"}</button>`}</div>`}</div>`;
   });
-  return h + `</div>`;
+  return h + `</div></div>`;
 }
 function vAdmAcessos() {
   const ed = ui.acEd || {};
-  let h = `<div class="card"><div class="sub">Escolha o que cada cargo vê e pode fazer. As regras valem no banco, não só na tela. O <b>Administrador</b> sempre pode tudo, e o caminho das solicitações continua o mesmo.</div></div>`;
+  let h = `<div class="card"><div class="sub">Escolha o que cada cargo vê e pode fazer. As regras valem no banco, não só na tela. O <b>Administrador</b> sempre pode tudo, e o caminho das solicitações continua o mesmo.</div></div><div class="grade-ac">`;
   ["defm", "cmd", "tengen", "celgen", "adjunto", "federal"].forEach(cg => {
     const base = (D.acessos.find(a => a.cargo === cg) || { perms: {} }).perms; const pm = ed[cg] || base; const mud = !!ed[cg];
     h += `<div class="card"><div class="hrow"><h2>${CARGO_NOME[cg]}</h2>${mud ? `<button class="btn sm" data-salvarac="${cg}">Salvar</button>` : ""}</div>
@@ -421,7 +423,7 @@ function vAdmAcessos() {
     <div class="sub" style="margin:12px 0 2px">Pode fazer</div>${PERM_CAP.map(([k, n, ds]) => `<button class="tgl ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}"><span class="sw"></span><span><b>${n}</b><small>${ds}</small></span></button>`).join("")}
     ${cg === "cmd" ? `<div class="sub" style="margin-top:8px">O Comando sempre vê e marca presença no próprio setor.</div>` : ""}</div>`;
   });
-  return h;
+  return h + `</div>`;
 }
 function vAdmRegistro() {
   if (!ui.logCarregado) { ui.logCarregado = true; sb.from("rc_log").select("*").order("quando", { ascending: false }).range(0, 299).then(({ data }) => { D.log = data || []; render(); }); }
@@ -432,9 +434,9 @@ function vAdmRegistro() {
   return h + `</div>`;
 }
 function vAdmDados() {
-  return `<div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol (Sul, Norte, Leste e Centro), os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>
+  return `<div class="grade-ac"><div class="card"><h2>Dados dos painéis antigos</h2><div class="sub">Copia para o sistema novo os efetivos do rpcontrol (Sul, Norte, Leste e Centro), os recrutas do NPM e as presenças do Arsenal. Pode usar mais de uma vez: o que já foi copiado não duplica.</div><button class="btn sec" data-importar>Importar dados antigos</button></div>
   <div class="card"><h2>Backup</h2><div class="sub">Baixa um arquivo com contas, efetivos, DEFM, presenças, solicitações, movimentações e acessos. Guarde de tempos em tempos.</div><button class="btn sec" data-backup>Baixar backup</button></div>
-  <div class="card"><h2>Resumo</h2><div class="stats"><div class="stat s-gold"><b>${D.contas.filter(c => c.cargo !== "pendente" && !c.bloqueado).length}</b><span>Contas ativas</span></div><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos</span></div><div class="stat s-gold"><b>${D.sol.filter(s => s.status === "pend").length}</b><span>Solicitações abertas</span></div></div></div>`;
+  <div class="card"><h2>Resumo</h2><div class="stats"><div class="stat s-gold"><b>${D.contas.filter(c => c.cargo !== "pendente" && !c.bloqueado).length}</b><span>Contas ativas</span></div><div class="stat s-gold"><b>${D.efetivos.length}</b><span>Efetivos</span></div><div class="stat s-gold"><b>${D.sol.filter(s => s.status === "pend").length}</b><span>Solicitações abertas</span></div></div></div></div>`;
 }
 function formConta(id) {
   const c = D.contas.find(x => x.user_id === id); ui.conta = { cargo: c.cargo === "pendente" ? "cmd" : c.cargo, funcao: c.funcao || "1CMD", setor: c.setor || "Sul", adm: c.adm };
@@ -458,12 +460,32 @@ function render() {
   if (ui.fase !== "pronto") { r.innerHTML = `<div class="loading">Carregando…</div>`; return; }
   const A = abas(); if (ui.tab !== "perfil" && !(ui.tab === "admin" && ehAdm()) && !A.includes(ui.tab)) ui.tab = A.includes("geral") ? "geral" : (A[0] || "perfil");
   const y = window.scrollY;
-  r.innerHTML = header() + `<main class="wrap ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil, admin: vAdmin }[ui.tab]()}</main>` + nav();
-  if (render.ult === ui.tab) window.scrollTo(0, y); render.ult = ui.tab;
+  r.innerHTML = `<aside class="lado">${header()}${nav()}</aside><main class="wrap t-${ui.tab} ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil, admin: vAdmin }[ui.tab]()}</main>`;
+  window.scrollTo(0, render.ult === ui.tab ? y : 0); render.ult = ui.tab;
 }
 function toast(t) { const e = document.getElementById("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 2600); }
-function modal(html) { document.getElementById("sheet").innerHTML = html; document.getElementById("modal").classList.add("show"); }
-function fechar() { document.getElementById("modal").classList.remove("show"); }
+function modal(html) {
+  document.getElementById("sheet").innerHTML = html; document.getElementById("modal").classList.add("show"); document.body.classList.add("travado");
+  if (!ui.modalHist) { try { history.pushState({ janela: 1 }, ""); ui.modalHist = true; } catch (e) { } }
+}
+function fechar() {
+  document.getElementById("modal").classList.remove("show"); document.body.classList.remove("travado");
+  if (ui.modalHist) { ui.modalHist = false; try { history.back(); } catch (e) { } }
+}
+window.addEventListener("popstate", () => { if (ui.modalHist) { ui.modalHist = false; document.getElementById("modal").classList.remove("show"); document.body.classList.remove("travado"); } });
+// no celular, o campo com teclado aberto fica visível
+document.addEventListener("focusin", e => { if (e.target.matches("input,textarea,select") && matchMedia("(max-width: 999px)").matches) setTimeout(() => e.target.scrollIntoView({ block: "center", behavior: "smooth" }), 300); });
+// puxar para baixo para atualizar (celular)
+(() => {
+  let y0 = null, dist = 0; const ind = document.createElement("div"); ind.className = "puxar"; ind.innerHTML = '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>'; document.body.appendChild(ind);
+  document.addEventListener("touchstart", e => { y0 = window.scrollY <= 0 && ui.fase === "pronto" && !document.getElementById("modal").classList.contains("show") ? e.touches[0].clientY : null; dist = 0; }, { passive: true });
+  document.addEventListener("touchmove", e => { if (y0 === null) return; dist = Math.max(0, e.touches[0].clientY - y0); if (window.scrollY > 0) dist = 0; ind.style.transform = `translate(-50%, ${Math.min(dist, 110) * .6}px) rotate(${dist * 3}deg)`; ind.style.opacity = Math.min(1, dist / 80); ind.classList.toggle("pronto", dist > 80); }, { passive: true });
+  document.addEventListener("touchend", async () => {
+    if (y0 === null) return; const ok = dist > 80; y0 = null;
+    if (!ok) { ind.style.opacity = 0; ind.style.transform = "translate(-50%,0)"; return; }
+    ind.classList.add("gira"); await recarregarTudo(); toast("✓ Atualizado"); ind.classList.remove("gira", "pronto"); ind.style.opacity = 0; ind.style.transform = "translate(-50%,0)";
+  });
+})();
 document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") fechar(); });
 function relModal(t, txt) { modal(`<div class="mh"><h2>${t}</h2>${X}</div><div class="sub" style="margin-bottom:8px">Copie e cole no Discord.</div><textarea class="rel" id="relTxt" readonly>${esc(txt)}</textarea><button class="btn" data-copiar>Copiar</button>`); }
 async function rodar(p, ok) { // executa no banco e recarrega
