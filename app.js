@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "7";
+const VERSAO = "8";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -243,7 +243,7 @@ function formDefm(id) {
   modal(`<div class="mh"><h2>${id ? "Editar efetivo" : "Cadastrar efetivo"}</h2>${X}</div>
   <label>QRA</label><input id="dQra" value="${esc(d.qra)}" maxlength="60"><label>DC</label><input id="dDc" value="${esc(d.dc)}" autocapitalize="none">
   <label>Data de entrada</label><input id="dEnt" type="date" value="${String(d.entrada).slice(0, 10)}" style="text-align:center">
-  <label>Recrutado por</label><input id="dRec" value="${esc(d.recrutado_por)}"><label>Observação</label><input id="dObs" value="${esc(d.obs)}">
+  <label>Observação</label><input id="dObs" value="${esc(d.obs)}">
   <button class="btn" data-salvardefm="${id || ""}">${id ? "Salvar" : "Cadastrar"}</button>${id ? `<button class="btn sec" data-apagardefm="${id}">Apagar</button>` : ""}`);
 }
 
@@ -592,7 +592,7 @@ document.addEventListener("click", async e => {
   if (d.reldefm !== undefined) return relModal("Relatório DEFM", txtDefm());
   if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; x.off_desde = n === "off" ? hoje() : null; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : n === "off" ? `✓ ${x.qra} marcado como OFF` : "✓ Nível atualizado"); }
   if (d.salvardefm !== undefined) {
-    const v = id => document.getElementById(id).value.trim(); const dados = { qra: v("dQra"), dc: v("dDc"), entrada: v("dEnt") || hoje(), recrutado_por: v("dRec"), obs: v("dObs") };
+    const v = id => document.getElementById(id).value.trim(); const dados = { qra: v("dQra"), dc: v("dDc"), entrada: v("dEnt") || hoje(), obs: v("dObs") };
     if (!dados.qra) return toast("Informe o QRA"); fechar();
     if (await rodar(d.salvardefm ? sb.from("rc_defm").update(dados).eq("id", d.salvardefm) : sb.from("rc_defm").insert(dados), d.salvardefm ? "✓ Atualizado" : "✓ Efetivo cadastrado")) await recarregarTudo();
     return;
