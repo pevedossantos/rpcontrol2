@@ -225,7 +225,7 @@ create table if not exists public.rc_defm (
   id             uuid primary key default gen_random_uuid(),
   qra            text not null check (length(qra) between 1 and 60),
   dc             text not null default '',
-  nivel          text not null default 'ini' check (nivel in ('ini','ava','set')),
+  nivel          text not null default 'ini' check (nivel in ('ini','ava','set','off')),
   entrada        date not null default current_date,
   recrutado_por  text not null default '',
   obs            text not null default '',
@@ -235,6 +235,27 @@ create table if not exists public.rc_defm (
   origem_id      uuid unique,
   criado_em      timestamptz not null default now()
 );
+
+-- Migração: nível OFF na DEFM (efetivo há dias sem entrar no RP) e desde quando
+alter table public.rc_defm add column if not exists off_desde date;
+do $$ begin
+  alter table public.rc_defm drop constraint if exists rc_defm_nivel_check;
+  alter table public.rc_defm add constraint rc_defm_nivel_check check (nivel in ('ini','ava','set','off'));
+end $$;
+create or replace function public.rc_defm_off() returns trigger
+language plpgsql as $$
+begin
+  if new.nivel = 'off' then
+    if tg_op = 'INSERT' then new.off_desde := coalesce(new.off_desde, current_date);
+    elsif old.nivel <> 'off' then new.off_desde := current_date; end if;
+  else
+    new.off_desde := null;
+  end if;
+  return new;
+end $$;
+drop trigger if exists rc_defm_off on public.rc_defm;
+create trigger rc_defm_off before insert or update of nivel on public.rc_defm for each row execute function public.rc_defm_off();
+
 
 -- Lista de presença do Roubo do Arsenal (p = presente, j = justificado, o = off)
 create table if not exists public.rc_presencas (
@@ -462,7 +483,7 @@ begin
        or exists (select 1 from rc_efetivos where ativo and (lower(qra) = lower(v_qra) or (v_dc <> '' and lower(dc) = lower(v_dc)))) then
       n_dup := n_dup + 1; continue;
     end if;
-    v_niv := case when r->>'nivel' in ('ini','ava','set') then r->>'nivel' else 'ini' end;
+    v_niv := case when r->>'nivel' in ('ini','ava','set','off') then r->>'nivel' else 'ini' end;
     begin v_ent := nullif(r->>'entrada', '')::date; exception when others then v_ent := null; end;
     insert into rc_defm (qra, dc, nivel, entrada, recrutado_por, obs)
     values (v_qra, v_dc, v_niv, coalesce(v_ent, current_date),
@@ -498,7 +519,7 @@ begin
   if coalesce(current_setting('rc.sem_log', true), '') = '1' then return null; end if;
   if tg_op = 'INSERT' then perform rc_anotar('DEFM: cadastrou', new.qra);
   elsif tg_op = 'DELETE' then perform rc_anotar('DEFM: apagou', old.qra);
-  elsif old.nivel <> new.nivel and not new.setorizado then perform rc_anotar('DEFM: mudou nível', new.qra || ' → ' || case new.nivel when 'ini' then 'Iniciante' when 'ava' then 'Avançado' else 'Setorizar' end);
+  elsif old.nivel <> new.nivel and not new.setorizado then perform rc_anotar('DEFM: mudou nível', new.qra || ' → ' || case new.nivel when 'ini' then 'Iniciante' when 'ava' then 'Avançado' when 'off' then 'OFF' else 'Setorizar' end);
   end if;
   return null;
 end $$;

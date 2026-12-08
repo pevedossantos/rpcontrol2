@@ -233,3 +233,10 @@ nav .nc{display:none}
   .seg button:hover:not(.on),.niv button:hover:not(.on){color:var(--txt)}
   .efbtn:hover b{color:var(--acc2)}
 }
+/* DEFM: nível OFF (vermelho) */
+.niv4{grid-template-columns:repeat(4,1fr)}
+.niv .on.off{box-shadow:inset 0 0 0 1px #d9705f;color:#f09a8c;background:#8f3b3126}
+.chip-off b{color:#e48a7e}.chip-off.on{background:#8f3b3122;border-color:#d9705f;color:#f09a8c}.chip-off.on small{color:#f09a8c}
+.efc-off{border-color:#8f3b3199;background:linear-gradient(#8f3b310d,#8f3b310d),var(--card2)}
+.aviso-off{background:#8f3b311a;border-color:#8f3b3199;color:#f09a8c}
+@media (max-width:380px){.niv button{font-size:11.5px}.grid5 .chip small{font-size:9px}}

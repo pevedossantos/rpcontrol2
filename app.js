@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "6";
+const VERSAO = "7";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -11,7 +11,8 @@ const HORAS = [11, 13, 15, 17, 19];
 const PAT = ["Recruta", "Soldado", "Sargento", "1º Sargento", "Sargento Mor", "Tenente", "Capitão", "Major", "Coronel", "Major General", "Tenente General", "Coronel General", "General Adjunto", "Federal"];
 const CARGO_NOME = { pendente: "Aguardando liberação", adm: "Administrador", defm: "DEFM", cmd: "Comando", tengen: "Tenente General", celgen: "Coronel General", adjunto: "General Adjunto", federal: "Federal" };
 const ABAS_CARGO = { adm: ["defm", "setores", "mov", "sol", "geral"], defm: ["defm"], cmd: ["setores", "sol"], tengen: ["defm", "setores", "mov", "sol", "geral"], celgen: ["sol", "geral"], adjunto: ["sol", "geral"], federal: ["defm", "setores", "mov", "sol", "geral"] };
-const NIV = { ini: "Iniciante", ava: "Avançado", set: "Setorizar" };
+const NIV = { ini: "Iniciante", ava: "Avançado", set: "Setorizar", off: "OFF" };
+const diasOff = d => d.off_desde ? dias(d.off_desde) : 0;
 const TIPO = { farda: ["Subida de farda", "🎖️"], punicao: ["Punição", "⚠️"], ferias: ["Férias", "🏖️"] };
 const FLUXO = { farda: ["ten", "adj"], punicao: ["ten", "cel"], ferias: ["ten", "cel", "adj"] };
 const ETAPA = { ten: ["Tenente", "Com o Tenente", "tengen"], cel: ["Coronel", "Com o Coronel", "celgen"], adj: ["Adjunto", "Com o Adjunto", "adjunto"] };
@@ -130,16 +131,16 @@ function nav() {
 /* ===== DEFM ===== */
 function vDefm() {
   const ativos = D.defm.filter(d => !d.setorizado); const c = n => ativos.filter(d => d.nivel === n).length;
-  const lista = ativos.filter(d => !ui.defmF || d.nivel === ui.defmF).sort((a, b) => "setavaini".indexOf(a.nivel) - "setavaini".indexOf(b.nivel) || a.qra.localeCompare(b.qra));
+  const lista = ativos.filter(d => !ui.defmF || d.nivel === ui.defmF).sort((a, b) => "setavainioff".indexOf(a.nivel) - "setavainioff".indexOf(b.nivel) || (a.nivel === "off" ? diasOff(b) - diasOff(a) : 0) || a.qra.localeCompare(b.qra));
   let h = `<div class="lay"><div class="lay-a"><div class="card"><div class="hrow"><h2>DEFM · Efetivos em formação</h2><button class="btn sm" data-novodefm>${svg("mais")}Cadastrar</button></div>
-  <div class="grid4">${[["", "Todos", ativos.length], ["ini", "Iniciante", c("ini")], ["ava", "Avançado", c("ava")], ["set", "Setorizar", c("set")]].map(([k, n, v]) => `<button class="chip ${ui.defmF === k ? "on" : ""}" data-defmf="${k}"><b style="font-size:17px">${v}</b><small>${n}</small></button>`).join("")}</div></div>
+  <div class="grid5">${[["", "Todos", ativos.length], ["ini", "Iniciante", c("ini")], ["ava", "Avançado", c("ava")], ["set", "Setorizar", c("set")], ["off", "OFF", c("off")]].map(([k, n, v]) => `<button class="chip ${k === "off" ? "chip-off" : ""} ${ui.defmF === k ? "on" : ""}" data-defmf="${k}"><b style="font-size:17px">${v}</b><small>${n}</small></button>`).join("")}</div></div>
   <button class="btn sec" style="margin:0 0 12px" data-impdefm>${svg("planilha")}Importar planilha do Excel</button>
-  ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}</div><div class="lay-b"><div class="card"><h2 class="so-pc">${{ "": "Todos", ini: "Iniciante", ava: "Avançado", set: "Setorizar" }[ui.defmF || ""]} (${lista.length})</h2><div class="grade">`;
+  ${ativos.length ? `<button class="btn dc" style="margin:0 0 12px" data-reldefm>${svg("rel")}Relatório do dia para o Discord</button>` : ""}</div><div class="lay-b"><div class="card"><h2 class="so-pc">${{ "": "Todos", ini: "Iniciante", ava: "Avançado", set: "Setorizar", off: "OFF" }[ui.defmF || ""]} (${lista.length})</h2><div class="grade">`;
   if (!lista.length) h += `<div class="sub vazia">${ativos.length ? "Nenhum efetivo neste filtro." : "Nenhum efetivo cadastrado. Toque em Cadastrar."}</div>`;
   lista.forEach(d => {
-    h += `<div class="efc"><button class="efbtn" data-editdefm="${d.id}"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.recrutado_por ? " · recrutado por " + esc(d.recrutado_por) : ""}</span>${d.obs ? `<span>${esc(d.obs)}</span>` : ""}</div></button>
-    <div class="niv">${["ini", "ava", "set"].map(n => `<button class="${n} ${d.nivel === n ? "on" : ""}" data-niv="${d.id}|${n}">${NIV[n]}</button>`).join("")}</div>
-    ${d.nivel === "set" ? `<div class="aviso">Pronto para setorizar · aguardando o Tenente</div>` : ""}</div>`;
+    h += `<div class="efc${d.nivel === "off" ? " efc-off" : ""}"><button class="efbtn" data-editdefm="${d.id}"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dia${dias(d.entrada) === 1 ? "" : "s"} na DEFM${d.recrutado_por ? " · recrutado por " + esc(d.recrutado_por) : ""}</span>${d.obs ? `<span>${esc(d.obs)}</span>` : ""}</div></button>
+    <div class="niv niv4">${["ini", "ava", "set", "off"].map(n => `<button class="${n} ${d.nivel === n ? "on" : ""}" data-niv="${d.id}|${n}">${NIV[n]}</button>`).join("")}</div>
+    ${d.nivel === "set" ? `<div class="aviso">Pronto para setorizar · aguardando o Tenente</div>` : ""}${d.nivel === "off" ? `<div class="aviso aviso-off">OFF ${diasOff(d) ? `há ${diasOff(d)} dia${diasOff(d) > 1 ? "s" : ""}` : "desde hoje"} · sem entrar no RP</div>` : ""}</div>`;
   });
   return h + `</div></div></div></div>`;
 }
@@ -206,7 +207,7 @@ function dataPlan(v) {
   if (m) { const a = m[3].length === 2 ? "20" + m[3] : m[3]; return `${a}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; }
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : "";
 }
-function nivelPlan(v) { const s = slug(v); return !s ? "" : /^(set|pront)/.test(s) ? "set" : /^ava/.test(s) ? "ava" : /^ini/.test(s) ? "ini" : ""; }
+function nivelPlan(v) { const s = slug(v); return !s ? "" : /^(set|pront)/.test(s) ? "set" : /^ava/.test(s) ? "ava" : /^ini/.test(s) ? "ini" : /^(off|inativ|ausen|sumid)/.test(s) ? "off" : ""; }
 function montarPlan(linhas) {
   linhas = linhas.filter(l => l.some(c => String(c).trim() !== ""));
   if (!linhas.length) throw new Error("A planilha está vazia");
@@ -227,8 +228,8 @@ function previaPlan() {
   document.getElementById("sheet").innerHTML = `<div class="mh"><h2>Importar planilha</h2>${X}</div><div class="sub">${esc(P.arquivo)}</div>
   <div class="stats" style="margin-top:12px"><div class="stat s-gold"><b>${novos.length}</b><span>Novos</span></div><div class="stat"><b>${rep.length}</b><span>Repetidos</span></div><div class="stat"><b>${sem.length}</b><span>Sem QRA</span></div></div>
   <div class="sub" style="margin-top:10px">${P.cabecalho ? "Colunas reconhecidas: " + achou.map(k => nomes[k]).join(", ") : "Sem cabeçalho: li na ordem QRA, DC, Nível, Entrada, Recrutado por, Obs."}</div>
-  ${P.mapa.nivel === undefined || novos.some(n => !n.nivel) ? `<label>Nível de quem não tem nível na planilha</label><div class="niv">${[["ini", "Iniciante"], ["ava", "Avançado"], ["set", "Setorizar"]].map(([k, n]) => `<button class="${P.padrao === k ? "on" : ""}" data-planniv="${k}">${n}</button>`).join("")}</div>` : ""}
-  ${novos.length ? `<label>Prévia</label><div class="plan-prev">${novos.slice(0, 8).map(n => `<div><b>${esc(n.qra)}</b><span>${[n.dc && "DC: " + esc(n.dc), { ini: "Iniciante", ava: "Avançado", set: "Setorizar" }[n.nivel || P.padrao], n.entrada && fmt5(n.entrada), n.recrutado_por && "por " + esc(n.recrutado_por)].filter(Boolean).join(" · ")}</span></div>`).join("")}${novos.length > 8 ? `<div class="sub">+ ${novos.length - 8} efetivos</div>` : ""}</div>` : `<div class="sub" style="margin-top:12px;text-align:center">Nenhum efetivo novo para importar.</div>`}
+  ${P.mapa.nivel === undefined || novos.some(n => !n.nivel) ? `<label>Nível de quem não tem nível na planilha</label><div class="niv niv4">${[["ini", "Iniciante"], ["ava", "Avançado"], ["set", "Setorizar"], ["off", "OFF"]].map(([k, n]) => `<button class="${P.padrao === k ? "on" : ""}" data-planniv="${k}">${n}</button>`).join("")}</div>` : ""}
+  ${novos.length ? `<label>Prévia</label><div class="plan-prev">${novos.slice(0, 8).map(n => `<div><b>${esc(n.qra)}</b><span>${[n.dc && "DC: " + esc(n.dc), NIV[n.nivel || P.padrao], n.entrada && fmt5(n.entrada), n.recrutado_por && "por " + esc(n.recrutado_por)].filter(Boolean).join(" · ")}</span></div>`).join("")}${novos.length > 8 ? `<div class="sub">+ ${novos.length - 8} efetivos</div>` : ""}</div>` : `<div class="sub" style="margin-top:12px;text-align:center">Nenhum efetivo novo para importar.</div>`}
   ${novos.length ? `<button class="btn" data-planok>Importar ${novos.length} efetivo${novos.length > 1 ? "s" : ""}</button>` : ""}<button class="btn sec" data-planarq>Escolher outro arquivo</button>`;
 }
 function baixarModeloPlan() {
@@ -296,7 +297,7 @@ function vMov() {
   if (!fila.length) h += `<div class="sub" style="text-align:center;padding:14px">Ninguém aguardando. Quando a DEFM marcar "Setorizar", aparece aqui.</div>`;
   fila.forEach(d => {
     const sel = ui.movSel[d.id] || "";
-    h += `<div class="efc"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dias na DEFM${d.obs ? " · " + esc(d.obs) : ""}</span></div>
+    h += `<div class="efc"><div class="who"><b>${esc(d.qra)}</b><span>${d.dc ? "DC: " + esc(d.dc) + " · " : ""}${dias(d.entrada)} dia${dias(d.entrada) === 1 ? "" : "s"} na DEFM${d.obs ? " · " + esc(d.obs) : ""}</span></div>
     <label>Enviar para o setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${sel === s ? "on" : ""}" data-movsel="${d.id}|${s}" style="${cnt(s) === min && sel !== s ? "border-color:#7f9a4f" : ""}">${s}<small style="${cnt(s) === min ? "color:#a9c46a" : ""}">${cnt(s)} efetivos</small></button>`).join("")}</div>
     ${pode("setorizar") ? `<button class="btn" data-setorizar="${d.id}" ${sel ? "" : 'style="opacity:.35"'}>${sel ? "Enviar para o Setor " + sel : "Escolha o setor"}</button>` : ""}</div>`;
   });
@@ -509,7 +510,7 @@ function txtPresenca() {
 function txtDefm() {
   const a = D.defm.filter(d => !d.setorizado && (!ui.defmF || d.nivel === ui.defmF));
   let s = `**📋 RELATÓRIO DEFM · ${fmt(hoje())}**\n**Exército de Solano**\nEfetivos em formação: **${a.length}**\n`;
-  [["set", "🟡 Setorizar"], ["ava", "🟢 Avançado"], ["ini", "⚪ Iniciante"]].forEach(([n, t]) => { const l = a.filter(d => d.nivel === n).sort((x, y) => x.qra.localeCompare(y.qra)); if (!l.length) return; s += `\n${t} (${l.length})\n` + l.map(d => `• ${d.qra} - ${d.dc || "sem DC"} - ${dias(d.entrada)} dias`).join("\n") + "\n"; });
+  [["set", "🟡 Setorizar"], ["ava", "🟢 Avançado"], ["ini", "⚪ Iniciante"], ["off", "🔴 OFF (sem entrar no RP)"]].forEach(([n, t]) => { const l = a.filter(d => d.nivel === n).sort((x, y) => x.qra.localeCompare(y.qra)); if (!l.length) return; s += `\n${t} (${l.length})\n` + l.map(d => `• ${d.qra} - ${d.dc || "sem DC"} - ${n === "off" ? (diasOff(d) ? `OFF há ${diasOff(d)} dia${diasOff(d) === 1 ? "" : "s"}` : "OFF desde hoje") : `${dias(d.entrada)} dia${dias(d.entrada) === 1 ? "" : "s"}`}`).join("\n") + "\n"; });
   return s + `\n— ${EU.qra} · ${cargoLinha()}`;
 }
 
@@ -589,7 +590,7 @@ document.addEventListener("click", async e => {
   if (d.novodefm !== undefined) return formDefm();
   if (d.editdefm) return formDefm(d.editdefm);
   if (d.reldefm !== undefined) return relModal("Relatório DEFM", txtDefm());
-  if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : "✓ Nível atualizado"); }
+  if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; x.off_desde = n === "off" ? hoje() : null; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : n === "off" ? `✓ ${x.qra} marcado como OFF` : "✓ Nível atualizado"); }
   if (d.salvardefm !== undefined) {
     const v = id => document.getElementById(id).value.trim(); const dados = { qra: v("dQra"), dc: v("dDc"), entrada: v("dEnt") || hoje(), recrutado_por: v("dRec"), obs: v("dObs") };
     if (!dados.qra) return toast("Informe o QRA"); fechar();
