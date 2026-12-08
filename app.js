@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "10";
+const VERSAO = "11";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -397,19 +397,48 @@ function vPerfil() {
   <div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
 }
 
-/* ===== imagens do perfil (reduzidas aqui antes de enviar) ===== */
+/* ===== imagens do perfil: a pessoa posiciona e dá zoom antes de enviar ===== */
 const TAM_IMG = { foto: [320, 320, 240000], banner: [1200, 400, 580000] };
-async function reduzirImagem(arq, tipo) {
-  const [W, H, max] = TAM_IMG[tipo];
-  const url = URL.createObjectURL(arq);
-  try {
-    const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error("Não consegui abrir essa imagem")); i.src = url; });
-    const esc_ = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * esc_, h = img.naturalHeight * esc_;
-    const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const cx = cv.getContext("2d");
-    cx.fillStyle = "#121813"; cx.fillRect(0, 0, W, H); cx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-    for (const q of [0.85, 0.75, 0.62, 0.5, 0.38]) { const d = cv.toDataURL("image/jpeg", q); if (d.length <= max) return d; }
-    throw new Error("Imagem grande demais");
-  } finally { URL.revokeObjectURL(url); }
+function abrirImg(arq) {
+  return new Promise((ok, falha) => { const url = URL.createObjectURL(arq), i = new Image(); i.onload = () => ok(i); i.onerror = () => { URL.revokeObjectURL(url); falha(new Error("Não consegui abrir essa imagem")); }; i.src = url; });
+}
+function editorImg(img, tipo) {
+  const C = ui.crop = { img, tipo, zoom: 1, x: 0, y: 0 };
+  modal(`<div class="mh"><h2>${tipo === "foto" ? "Posicionar foto" : "Posicionar fundo"}</h2>${X}</div>
+    <div class="sub">Arraste para posicionar. Use a barra${matchMedia("(hover:hover)").matches ? " ou a rodinha do mouse" : " ou dois dedos"} para aproximar.</div>
+    <div class="crop crop-${tipo}" id="cropArea"><img id="cropImg" src="${img.src}" alt="" draggable="false"><div class="crop-mask"></div></div>
+    <div class="crop-zoom"><span>−</span><input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1"><span>+</span></div>
+    <div class="duo"><button class="btn sec" data-fechar>Cancelar</button><button class="btn" data-cropsalvar>Salvar</button></div>`);
+  const area = document.getElementById("cropArea"), el = document.getElementById("cropImg"), zr = document.getElementById("cropZoom");
+  const medida = () => { const r = area.getBoundingClientRect(); const base = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight); return { fw: r.width, fh: r.height, w: img.naturalWidth * base * C.zoom, h: img.naturalHeight * base * C.zoom }; };
+  const limita = () => { const m = medida(); const mx = Math.max(0, (m.w - m.fw) / 2), my = Math.max(0, (m.h - m.fh) / 2); C.x = Math.min(mx, Math.max(-mx, C.x)); C.y = Math.min(my, Math.max(-my, C.y)); return m; };
+  const desenha = () => { const m = limita(); el.style.width = m.w + "px"; el.style.height = m.h + "px"; el.style.transform = `translate(${(m.fw - m.w) / 2 + C.x}px, ${(m.fh - m.h) / 2 + C.y}px)`; };
+  const zoomPara = (z, cx, cy) => { // aproxima mantendo o ponto (cx, cy) do quadro no lugar
+    z = Math.min(4, Math.max(1, z)); const r = area.getBoundingClientRect(); const px = (cx ?? r.width / 2) - r.width / 2, py = (cy ?? r.height / 2) - r.height / 2;
+    const f = z / C.zoom; C.x = px - (px - C.x) * f; C.y = py - (py - C.y) * f; C.zoom = z; zr.value = z; desenha();
+  };
+  C.medida = medida; desenha(); requestAnimationFrame(desenha);
+  zr.addEventListener("input", () => zoomPara(+zr.value));
+  area.addEventListener("wheel", ev => { ev.preventDefault(); const r = area.getBoundingClientRect(); zoomPara(C.zoom * (ev.deltaY < 0 ? 1.1 : 1 / 1.1), ev.clientX - r.left, ev.clientY - r.top); }, { passive: false });
+  const pts = new Map(); let ini = null;
+  area.addEventListener("pointerdown", ev => { area.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.clientX, ev.clientY]); ini = null; });
+  area.addEventListener("pointermove", ev => {
+    if (!pts.has(ev.pointerId)) return; const ant = pts.get(ev.pointerId); pts.set(ev.pointerId, [ev.clientX, ev.clientY]);
+    if (pts.size === 1) { C.x += ev.clientX - ant[0]; C.y += ev.clientY - ant[1]; desenha(); return; }
+    const [a, b] = [...pts.values()], dist = Math.hypot(a[0] - b[0], a[1] - b[1]), r = area.getBoundingClientRect();
+    if (!ini) { ini = { dist, zoom: C.zoom }; return; }
+    zoomPara(ini.zoom * dist / ini.dist, (a[0] + b[0]) / 2 - r.left, (a[1] + b[1]) / 2 - r.top);
+  });
+  const solta = ev => { pts.delete(ev.pointerId); ini = null; };
+  area.addEventListener("pointerup", solta); area.addEventListener("pointercancel", solta);
+}
+function recorteImg() {
+  const C = ui.crop, [W, H, max] = TAM_IMG[C.tipo], m = C.medida(), k = W / m.fw;
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const cx = cv.getContext("2d");
+  cx.fillStyle = "#121813"; cx.fillRect(0, 0, W, H); cx.imageSmoothingQuality = "high";
+  cx.drawImage(C.img, ((m.fw - m.w) / 2 + C.x) * k, ((m.fh - m.h) / 2 + C.y) * k, m.w * k, m.h * k);
+  for (const q of [0.86, 0.76, 0.64, 0.52, 0.4]) { const d = cv.toDataURL("image/jpeg", q); if (d.length <= max) return d; }
+  throw new Error("Imagem grande demais");
 }
 
 /* ===== cartão de perfil (ao tocar no nome) ===== */
@@ -617,6 +646,15 @@ document.addEventListener("click", async e => {
       <button class="btn" data-escolherimg="${t}">${svg("camera")}Escolher imagem</button>${tem ? `<button class="btn sec" data-removerimg="${t}">Remover ${t === "foto" ? "foto" : "fundo"}</button>` : ""}`);
   }
   if (d.escolherimg) { let f = document.getElementById("arqImg"); if (!f) { f = document.createElement("input"); f.type = "file"; f.id = "arqImg"; f.accept = "image/*"; f.hidden = true; document.body.appendChild(f); } f.dataset.tipo = d.escolherimg; f.value = ""; return f.click(); }
+  if (d.cropsalvar !== undefined) {
+    const C = ui.crop; if (!C) return; b.disabled = true; b.textContent = "Enviando…";
+    try {
+      const dados = recorteImg(), t = C.tipo;
+      if (await rodar(sb.rpc("rc_minha_imagem", { p_tipo: t, p_dados: dados }), t === "foto" ? "✓ Foto atualizada" : "✓ Fundo atualizado")) { URL.revokeObjectURL(C.img.src); ui.crop = null; fechar(); D.eu[t] = dados; render(); }
+      else { b.disabled = false; b.textContent = "Tentar de novo"; }
+    } catch (er) { toast(er.message); b.disabled = false; b.textContent = "Salvar"; }
+    return;
+  }
   if (d.removerimg) { const t = d.removerimg; fechar(); if (await rodar(sb.rpc("rc_minha_imagem", { p_tipo: t, p_dados: null }), t === "foto" ? "✓ Foto removida" : "✓ Fundo removido")) { D.eu[t] = null; render(); } return; }
   if (d.editnome !== undefined) return modal(`<div class="mh"><h2>Mudar nome e DC</h2>${X}</div><label>Nome no painel (QRA)</label><input id="nQra" maxlength="40" value="${esc(EU.qra)}"><label>DC (Discord)</label><input id="nDc" autocapitalize="none" autocorrect="off" value="${esc(EU.dc || "")}">
     <div class="sub" style="margin-top:8px">${EU.email && EU.email.endsWith("@" + DOMINIO_USUARIO) ? `Seu login continua sendo <b>${esc(EU.email.split("@")[0].toUpperCase())}</b>.` : "Você continua entrando com o mesmo e-mail."}</div><button class="btn" data-salvarnome>Salvar</button>`);
@@ -770,11 +808,7 @@ document.addEventListener("input", e => {
 document.addEventListener("change", async e => {
   if (e.target.id === "arqImg") {
     const f = e.target.files[0], t = e.target.dataset.tipo; if (!f) return;
-    fechar(); toast("Enviando imagem…");
-    try {
-      const dados = await reduzirImagem(f, t);
-      if (await rodar(sb.rpc("rc_minha_imagem", { p_tipo: t, p_dados: dados }), t === "foto" ? "✓ Foto atualizada" : "✓ Fundo atualizado")) { D.eu[t] = dados; render(); }
-    } catch (er) { toast(er.message); }
+    try { editorImg(await abrirImg(f), t); } catch (er) { toast(er.message); }
     return;
   }
   if (e.target.id === "arqPlan") {
