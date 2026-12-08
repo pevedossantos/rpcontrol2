@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "9";
+const VERSAO = "10";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -26,6 +26,9 @@ const fmt5 = s => fmt(s).slice(0, 5);
 const dias = s => { const p = x => { const [y, m, d] = String(x).slice(0, 10).split("-").map(Number); return Date.UTC(y, m - 1, d); }; return Math.max(0, Math.round((p(hoje()) - p(s)) / 864e5)); };
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const iniciais = q => String(q || "?").trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+const imgOk = s => typeof s === "string" && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s);
+const avatar = (nome, foto, extra = "") => `<div class="av ${extra}">${imgOk(foto) ? `<img src="${foto}" alt="">` : esc(iniciais(nome))}</div>`;
+const nomeLink = (alvo, nome) => `<button class="nm" data-pv="${esc(alvo)}">${esc(nome)}</button>`;
 
 /* ===== Supabase ===== */
 const CFG = window.RC_CONFIG || {};
@@ -40,7 +43,7 @@ async function todos(q) { // busca em páginas de 1000
 
 /* ===== estado ===== */
 let EU = null;
-const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [], acessos: [], log: [] };
+const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [], acessos: [], log: [], eu: {} };
 const ui = { fase: "carregando", modo: "entrar", erroLogin: "", tab: "", setSub: "efetivos", setor: "Sul", hora: 19, data: hoje(), sel: {}, chave: "", sujo: false, defmF: "", movSel: {}, solF: "pend", solTipo: "", fDias: 1 };
 const ehAdm = () => !!EU && (EU.adm || EU.cargo === "adm") && !EU.bloqueado;
 const pode = k => { if (!EU || EU.bloqueado) return false; if (ehAdm()) return true; const a = D.acessos.find(x => x.cargo === EU.cargo); return !!(a && a.perms && a.perms[k]); };
@@ -56,6 +59,7 @@ async function carregar() {
   EU = eu;
   if (!EU || EU.cargo === "pendente" || EU.bloqueado) return;
   const { data: ac } = await sb.from("rc_acessos").select("*"); D.acessos = ac || [];
+  const { data: pf } = await sb.from("rc_perfis").select("foto,banner").eq("user_id", EU.user_id).maybeSingle(); D.eu = pf || {};
   const desde = add(hoje(), -14), ger = ui.ger || 0; // se algo for salvo durante a carga, não sobrescreve
   const poe = (k, r) => { if ((ui.ger || 0) === ger) D[k] = r; };
   const jobs = [
@@ -82,7 +86,7 @@ const doSetor = s => D.efetivos.filter(e => e.setor === s);
 function carregarSel() { const k = ui.data + "|" + ui.hora + "|" + ui.setor; if (ui.chave === k && ui.sujo) return; ui.chave = k; ui.sel = {}; D.pres.filter(p => p.data === ui.data && p.hora === ui.hora && p.setor === ui.setor).forEach(p => ui.sel[p.efetivo_id] = p.status); ui.sujo = false; }
 
 /* ===== ícones ===== */
-const I = { planilha: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
+const I = { camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', planilha: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
   defm: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="M6 9.5V15c0 1.7 2.7 3 6 3s6-1.3 6-3V9.5"/><path d="M21 7.5V13"/>',
   setores: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
   mov: '<path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/>',
@@ -117,7 +121,7 @@ const vConfig = () => `<div class="login"><div class="card"><h2>Configuração</
 /* ===== estrutura ===== */
 function header() {
   const pend = ehAdm() ? D.contas.filter(c => c.cargo === "pendente").length : 0;
-  return `<header><div class="wrap top"><button class="me" data-perfil><div class="av">${esc(iniciais(EU.qra))}</div><div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
+  return `<header><div class="wrap top"><button class="me" data-perfil>${avatar(EU.qra, D.eu.foto)}<div style="min-width:0"><h1>${esc(EU.qra)}</h1><div class="c">${esc(cargoLinha())}</div><div class="u">Exército de Solano</div></div></button>
   ${ehAdm() ? `<button class="ico adm ${ui.tab === "admin" ? "on" : ""}" data-admin title="Administração"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.3 8 9 4.6-.7 8-4 8-9V6z"/><path d="M9.5 12.5 11 14l3.5-3.5"/></svg><span class="lbl">Administração</span>${pend ? `<span class="nb">${pend}</span>` : ""}</button>` : ""}
   <button class="ico sair" data-sair title="Sair">${svg("sair")}<span class="lbl">Sair</span></button></div></header>`;
 }
@@ -261,11 +265,11 @@ function vEfetivos() {
   const l = doSetor(ui.setor); const sem = l.filter(e => !ferias(e)); const st = sem.map(e => status(e.id)[0]); const c = k => st.filter(s => s === k).length; const nf = l.length - sem.length;
   const ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
   let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Setor ${esc(ui.setor)} · atividade (7 dias)</h2><div class="stats"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div>
-  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div></div><div class="lay-b"><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${pode("editar_efetivos") ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${pode("editar_efetivos") && l.length ? `<div class="sub" style="margin:-6px 0 4px"><span class="so-cel">Toque</span><span class="so-pc">Clique</span> em um efetivo para editar.</div>` : ""}`;
+  <div class="leg"><span><i style="background:#5fbf7a"></i>3+ presenças</span><span><i style="background:#d9b44a"></i>1 a 2</span><span><i style="background:#d9705f"></i>nenhuma</span>${nf ? `<span><i style="background:#5b9cf0"></i>${nf} de férias</span>` : ""}</div></div></div><div class="lay-b"><div class="card"><div class="hrow"><h2>Efetivos (${l.length})</h2>${pode("editar_efetivos") ? `<button class="btn sm" data-novoef>${svg("mais")}Efetivo</button>` : ""}</div>${pode("editar_efetivos") && l.length ? `<div class="sub" style="margin:-6px 0 4px"><span class="so-cel">Toque</span><span class="so-pc">Clique</span> em um efetivo para ver o perfil e editar.</div>` : ""}`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
     const s = status(e.id), fe = ferias(e);
-    h += `<div class="row${pode("editar_efetivos") ? " clic" : ""}" ${pode("editar_efetivos") ? `data-editef="${e.id}"` : ""}>${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
+    h += `<div class="row clic" data-pvlinha="e:${e.id}">${fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${s[0]}">${s[1]}</span>`}<div class="who"><b>${esc(e.qra)}</b><span>${PAT[e.patente] || ""} · ${fe ? `de férias até ${fmt5(fimFerias(fe))}` : `${s[2]} presença${s[2] === 1 ? "" : "s"}`}${e.dc ? " · DC: " + esc(e.dc) : ""}</span></div>${e.funcao ? `<span class="fun">${e.funcao.replace(/(\d)(\w+)/, "$1 $2")}</span>` : ""}</div>`;
   });
   return h + `</div></div></div>`;
 }
@@ -282,8 +286,8 @@ function vPresenca() {
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
   l.forEach(e => {
     const v = ui.sel[e.id] || "", fe = ferias(e);
-    if (fe) { h += `<div class="row"><div class="who"><b>${esc(e.qra)}</b><span>De férias até ${fmt5(fimFerias(fe))}</span></div><span class="tag t-ferias" style="width:140px;padding:11px 0">Férias</span></div>`; return; }
-    h += `<div class="row"><div class="who"><b>${esc(e.qra)}</b><span>${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
+    if (fe) { h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>De férias até ${fmt5(fimFerias(fe))}</span></div><span class="tag t-ferias" style="width:140px;padding:11px 0">Férias</span></div>`; return; }
+    h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
     <div class="pres"><button class="p ${v === "p" ? "on" : ""}" data-pr="${e.id}|p">P</button><button class="j ${v === "j" ? "on" : ""}" data-pr="${e.id}|j">J</button><button class="o ${v === "o" ? "on" : ""}" data-pr="${e.id}|o">OFF</button></div></div>`;
   });
   h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>${rel("so-cel")}</div></div>
@@ -308,7 +312,7 @@ function vMov() {
   D.mov.slice(0, 60).forEach(m => h += movLinha(m));
   return h + `</div></div></div>`;
 }
-const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${esc(m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${esc(m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
+const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${nomeLink("n:" + m.efetivo_nome, m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${nomeLink("n:" + m.por_nome, m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
 
 function formEf(id) {
   const e = id ? D.efetivos.find(x => x.id === id) : { qra: "", dc: "", patente: 0, funcao: null, setor: ui.setor };
@@ -329,8 +333,8 @@ function solCard(s) {
   const prox = FLUXO[s.tipo][FLUXO[s.tipo].indexOf(s.etapa) + 1];
   const minha = s.status === "pend" && minhaEtapa().includes(s.etapa) && EU.cargo !== "cmd";
   return `<div class="sol"><div class="t"><span style="font-size:16px">${ic}</span><span class="tp">${tn}</span><span class="st st-${stt[0]}">${stt[1]}</span></div>
-  <div class="d"><b>${esc(s.efetivo_nome)}</b> · Setor ${esc(s.setor)}${s.tipo === "farda" ? ` · ${PAT[s.de_patente]} → <b style="color:var(--acc2)">${PAT[s.para_patente]}</b>` : ""}${s.tipo === "ferias" ? ` · <b style="color:var(--acc2)">${s.dias} dia${s.dias > 1 ? "s" : ""}</b> <span class="m">(${fmt5(iso(s.criado_em))} a ${fmt5(fimFerias(s))})</span>` : ""}</div>
-  ${s.motivo ? `<div class="m">Motivo: ${esc(s.motivo)}</div>` : ""}<div class="m">Pedido por ${esc(s.pedido_nome)} · ${fmt(s.criado_em)}</div>
+  <div class="d"><b>${nomeLink(s.efetivo_id ? "e:" + s.efetivo_id : "n:" + s.efetivo_nome, s.efetivo_nome)}</b> · Setor ${esc(s.setor)}${s.tipo === "farda" ? ` · ${PAT[s.de_patente]} → <b style="color:var(--acc2)">${PAT[s.para_patente]}</b>` : ""}${s.tipo === "ferias" ? ` · <b style="color:var(--acc2)">${s.dias} dia${s.dias > 1 ? "s" : ""}</b> <span class="m">(${fmt5(iso(s.criado_em))} a ${fmt5(fimFerias(s))})</span>` : ""}</div>
+  ${s.motivo ? `<div class="m">Motivo: ${esc(s.motivo)}</div>` : ""}<div class="m">Pedido por ${nomeLink("n:" + s.pedido_nome, s.pedido_nome)} · ${fmt(s.criado_em)}</div>
   <div class="trilha">${passos.map(p => `<span class="pas ${p[2] === "recusou" ? "no" : p[2] === "aprovou" ? "ok" : ""}"><b>${esc(p[0])}</b> ${esc(p[2])}</span>`).join("<i>›</i>")}${s.status === "pend" ? `<i>›</i><span class="pas agora"><b>${ETAPA[s.etapa][0]}</b> analisando</span>` : ""}</div>
   ${minha ? `<div class="duo"><button class="btn no" data-resp="${s.id}|rec">Recusar</button><button class="btn ok" data-resp="${s.id}|${prox ? "fwd" : "ok"}">${prox ? "Repassar ao " + ETAPA[prox][0] : "Aprovar"}</button></div>` : ""}</div>`;
 }
@@ -380,10 +384,65 @@ function vGeral() {
 
 /* ===== PERFIL / CONTAS (ADM) ===== */
 function vPerfil() {
-  return `<div class="card" style="text-align:center"><div class="av" style="width:84px;height:84px;margin:0 auto 10px;font-size:26px">${esc(iniciais(EU.qra))}</div><h2 style="margin:0">${esc(EU.qra)}</h2><div class="sub">${esc(cargoLinha())}${EU.dc ? " · DC: " + esc(EU.dc) : ""}</div>${EU.email && !EU.email.endsWith("@" + DOMINIO_USUARIO) ? `<div class="sub">${esc(EU.email)}</div>` : ""}</div>
+  const bn = imgOk(D.eu.banner) ? `style="background-image:url('${D.eu.banner}')"` : "";
+  return `<div class="card pf">
+    <div class="pf-ban ${bn ? "tem" : ""}" ${bn}><button class="pf-cam" data-imgacao="banner" title="Trocar fundo">${svg("camera")}<span>Fundo</span></button></div>
+    <div class="pf-topo"><button class="pf-av" data-imgacao="foto" title="Trocar foto">${avatar(EU.qra, D.eu.foto, "grande")}<span class="pf-mini">${svg("camera")}</span></button></div>
+    <div class="pf-info"><h2 class="pf-nome">${esc(EU.qra)}</h2><div class="pf-cargo">${esc(cargoLinha())}</div>
+    <div class="sub">${EU.dc ? "DC: " + esc(EU.dc) + " · " : ""}no painel desde ${fmt(EU.criado_em)}</div>
+    ${EU.email && !EU.email.endsWith("@" + DOMINIO_USUARIO) ? `<div class="sub">${esc(EU.email)}</div>` : ""}
+    <button class="btn sec" data-editnome>${svg("editar")}Mudar nome e DC</button></div></div>
   <div class="card"><h2>Segurança</h2><button class="btn sec" data-senha>Trocar minha senha</button></div>
   ${ehAdm() ? `<button class="btn sec" data-admin style="margin:0 0 12px">Abrir Administração</button>` : ""}
   <div class="card"><div class="sub" style="text-align:center">RPControl 2 · versão ${VERSAO}</div><button class="btn sec" data-sair>Sair da conta</button></div>`;
+}
+
+/* ===== imagens do perfil (reduzidas aqui antes de enviar) ===== */
+const TAM_IMG = { foto: [320, 320, 240000], banner: [1200, 400, 580000] };
+async function reduzirImagem(arq, tipo) {
+  const [W, H, max] = TAM_IMG[tipo];
+  const url = URL.createObjectURL(arq);
+  try {
+    const img = await new Promise((ok, falha) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => falha(new Error("Não consegui abrir essa imagem")); i.src = url; });
+    const esc_ = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * esc_, h = img.naturalHeight * esc_;
+    const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const cx = cv.getContext("2d");
+    cx.fillStyle = "#121813"; cx.fillRect(0, 0, W, H); cx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
+    for (const q of [0.85, 0.75, 0.62, 0.5, 0.38]) { const d = cv.toDataURL("image/jpeg", q); if (d.length <= max) return d; }
+    throw new Error("Imagem grande demais");
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/* ===== cartão de perfil (ao tocar no nome) ===== */
+const cargoDe = c => c.cargo === "adm" ? "Administrador" : c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${c.setor}` : (CARGO_NOME[c.cargo] || "");
+const FUN_NOME = { "1CMD": "1º Comando", "2CMD": "2º Comando", "1AUX": "1º Auxiliar", "2AUX": "2º Auxiliar" };
+async function abrirPerfil(alvo) {
+  const [tipo, ...resto] = alvo.split(":"); const val = resto.join(":");
+  let ef = null, user = null, nome = val, dc = "";
+  if (tipo === "e") { ef = D.efetivos.find(x => x.id === val); if (ef) { nome = ef.qra; dc = ef.dc; } }
+  if (tipo === "u") { user = val; const c = D.contas.find(x => x.user_id === val); if (c) nome = c.qra; }
+  if (tipo === "n" && !ef) ef = D.efetivos.find(x => x.qra.toLowerCase() === val.toLowerCase()) || null;
+  if (ef) dc = ef.dc;
+  modal(`<div class="pf-carta"><div class="pf-ban"></div><div class="pf-topo">${avatar(nome, null, "grande")}</div><div class="pf-info"><h2 class="pf-nome">${esc(nome)}</h2><div class="sub">Carregando…</div></div></div>`);
+  const { data: c, error } = await sb.rpc("rc_ver_perfil", { p_user: user, p_qra: nome, p_dc: dc || "" });
+  if (!document.getElementById("modal").classList.contains("show")) return;
+  if (error) { fechar(); return toast("Erro: " + error.message); }
+  if (c && !ef) ef = D.efetivos.find(x => (c.dc && x.dc && x.dc.toLowerCase() === c.dc.toLowerCase()) || x.qra.toLowerCase() === c.qra.toLowerCase()) || null;
+  const titulo = ef ? ef.qra : c ? c.qra : nome;
+  const bn = c && imgOk(c.banner) ? `style="background-image:url('${c.banner}')"` : "";
+  let corpo = "";
+  if (ef) {
+    const fe = ferias(ef), st = status(ef.id);
+    corpo += `<div class="pf-dados"><div><small>Patente</small><b>${PAT[ef.patente] || "-"}</b></div><div><small>Setor</small><b>${esc(ef.setor)}</b></div><div><small>Função</small><b>${FUN_NOME[ef.funcao] || "Efetivo"}</b></div>
+    <div><small>Atividade (7 dias)</small><b>${fe ? `<span class="tag t-ferias">Férias até ${fmt5(fimFerias(fe))}</span>` : `<span class="tag t-${st[0]}">${st[1]}</span> <span class="sub">${st[2]} presença${st[2] === 1 ? "" : "s"}</span>`}</b></div></div>`;
+  }
+  const dcV = (ef && ef.dc) || (c && c.dc) || "";
+  corpo += `<div class="sub pf-rodape">${dcV ? "DC: " + esc(dcV) : "Sem DC"}${c ? ` · conta desde ${fmt(c.criado_em)}` : ef ? " · sem conta no painel" : ""}</div>`;
+  if (!c && !ef) corpo = `<div class="sub pf-rodape">Essa pessoa não tem conta no painel nem está nos setores.</div>`;
+  document.getElementById("sheet").innerHTML = `<div class="pf-carta"><button class="x pf-x" data-fechar>${svg("x")}</button>
+    <div class="pf-ban ${bn ? "tem" : ""}" ${bn}></div><div class="pf-topo">${avatar(titulo, c && c.foto, "grande")}</div>
+    <div class="pf-info"><h2 class="pf-nome">${esc(titulo)}</h2>${c ? `<div class="pf-cargo">${esc(cargoDe(c))}${c.bloqueado && ehAdm() ? " · BLOQUEADA" : ""}</div>` : ""}</div>
+    ${corpo}${ef && pode("editar_efetivos") ? `<button class="btn sec" data-pfeditef="${ef.id}">Editar efetivo</button>` : ""}
+    ${c && ehAdm() && c.user_id !== EU.user_id ? `<button class="btn sec" data-pfconta="${c.user_id}">Gerenciar conta</button>` : ""}</div>`;
 }
 
 /* ===== ADMINISTRAÇÃO ===== */
@@ -407,7 +466,7 @@ function vAdmContas() {
   if (!lista.length) h += `<div class="sub vazia">Nenhuma conta aqui.</div>`;
   lista.forEach(c => {
     const eu = c.user_id === EU.user_id, interno = (c.email || "").endsWith("@" + DOMINIO_USUARIO);
-    h += `<div class="conta${c.bloqueado ? " bloq" : ""}"><div class="who"><b>${esc(c.qra)}${eu ? ' <span class="sub">(você)</span>' : ""}</b>
+    h += `<div class="conta${c.bloqueado ? " bloq" : ""}"><div class="who"><b>${nomeLink("u:" + c.user_id, c.qra)}${eu ? ' <span class="sub">(você)</span>' : ""}</b>
     <span>${c.cargo === "pendente" ? "Aguardando liberação" : cargoConta(c)}${c.adm && c.cargo !== "adm" ? " · ADM" : ""}${c.bloqueado ? ' · <b style="color:#e48a7e">BLOQUEADA</b>' : ""}</span>
     <span>${interno ? "login: " + esc(c.email.split("@")[0].toUpperCase()) : esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · desde ${fmt(c.criado_em)}</span></div>
     ${c.cargo === "pendente" ? `<div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div>`
@@ -432,7 +491,7 @@ function vAdmRegistro() {
   const q = slug(ui.logQ || ""); const lista = D.log.filter(l => !q || slug(l.acao + " " + l.detalhe + " " + l.quem).includes(q));
   let h = `<div class="card" style="padding:12px"><input id="logBusca" type="search" placeholder="Buscar no registro (nome, ação…)" value="${esc(ui.logQ || "")}" autocapitalize="none" autocorrect="off"></div><div class="card"><div class="hrow"><h2>Últimas atividades</h2><button class="btn sm sec" data-logrec>Atualizar</button></div>`;
   if (!lista.length) h += `<div class="sub" style="text-align:center;padding:14px">${D.log.length ? "Nada encontrado." : "Carregando…"}</div>`;
-  lista.forEach(l => { const d = new Date(l.quando); h += `<div class="mv"><div class="ic" style="font-size:11px;width:44px;flex-direction:column;line-height:1.1">${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}<br><span class="sub" style="font-size:10px">${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span></div><div class="who"><b>${esc(l.acao)}</b><span>${esc(l.detalhe)}${l.detalhe ? " · " : ""}por ${esc(l.quem)}</span></div></div>`; });
+  lista.forEach(l => { const d = new Date(l.quando); h += `<div class="mv"><div class="ic" style="font-size:11px;width:44px;flex-direction:column;line-height:1.1">${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}<br><span class="sub" style="font-size:10px">${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span></div><div class="who"><b>${esc(l.acao)}</b><span>${esc(l.detalhe)}${l.detalhe ? " · " : ""}por ${nomeLink("n:" + l.quem, l.quem)}</span></div></div>`; });
   return h + `</div>`;
 }
 function vAdmDados() {
@@ -541,7 +600,7 @@ function txtDefm() {
 
 /* ===== ações ===== */
 document.addEventListener("click", async e => {
-  const linhaEf = e.target.closest("[data-editef]"); if (linhaEf && !e.target.closest("button")) return formEf(linhaEf.dataset.editef);
+  const linhaPv = e.target.closest("[data-pvlinha]"); if (linhaPv && !e.target.closest("button")) return abrirPerfil(linhaPv.dataset.pvlinha);
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (d.modo) { ui.modo = d.modo; ui.erroLogin = ""; return render(); }
   if (d.sair !== undefined) { await sb.auth.signOut(); location.reload(); return; }
@@ -549,6 +608,24 @@ document.addEventListener("click", async e => {
   if (d.fechar !== undefined) return fechar();
   if (d.tab) { ui.tab = d.tab; render(); window.scrollTo(0, 0); if (!ui.sujo && Date.now() - (ui.ultCarga || 0) > 5000) { ui.ultCarga = Date.now(); await recarregarTudo(); } return; }
   if (d.perfil !== undefined) { ui.tab = "perfil"; render(); return window.scrollTo(0, 0); }
+  if (d.pv) { e.stopPropagation(); return abrirPerfil(d.pv); }
+  if (d.pfeditef) { fechar(); return setTimeout(() => formEf(d.pfeditef), 60); }
+  if (d.pfconta) { fechar(); return setTimeout(() => formConta(d.pfconta), 60); }
+  if (d.imgacao) {
+    const t = d.imgacao, tem = !!D.eu[t];
+    return modal(`<div class="mh"><h2>${t === "foto" ? "Foto do perfil" : "Fundo do perfil"}</h2>${X}</div><div class="sub">${t === "foto" ? "Aparece no seu perfil e no topo do painel. Fica quadrada." : "Imagem larga que aparece atrás da sua foto."}</div>
+      <button class="btn" data-escolherimg="${t}">${svg("camera")}Escolher imagem</button>${tem ? `<button class="btn sec" data-removerimg="${t}">Remover ${t === "foto" ? "foto" : "fundo"}</button>` : ""}`);
+  }
+  if (d.escolherimg) { let f = document.getElementById("arqImg"); if (!f) { f = document.createElement("input"); f.type = "file"; f.id = "arqImg"; f.accept = "image/*"; f.hidden = true; document.body.appendChild(f); } f.dataset.tipo = d.escolherimg; f.value = ""; return f.click(); }
+  if (d.removerimg) { const t = d.removerimg; fechar(); if (await rodar(sb.rpc("rc_minha_imagem", { p_tipo: t, p_dados: null }), t === "foto" ? "✓ Foto removida" : "✓ Fundo removido")) { D.eu[t] = null; render(); } return; }
+  if (d.editnome !== undefined) return modal(`<div class="mh"><h2>Mudar nome e DC</h2>${X}</div><label>Nome no painel (QRA)</label><input id="nQra" maxlength="40" value="${esc(EU.qra)}"><label>DC (Discord)</label><input id="nDc" autocapitalize="none" autocorrect="off" value="${esc(EU.dc || "")}">
+    <div class="sub" style="margin-top:8px">${EU.email && EU.email.endsWith("@" + DOMINIO_USUARIO) ? `Seu login continua sendo <b>${esc(EU.email.split("@")[0].toUpperCase())}</b>.` : "Você continua entrando com o mesmo e-mail."}</div><button class="btn" data-salvarnome>Salvar</button>`);
+  if (d.salvarnome !== undefined) {
+    const q = document.getElementById("nQra").value.trim(), dc = document.getElementById("nDc").value.trim();
+    if (q.length < 2) return toast("O nome precisa ter pelo menos 2 letras");
+    fechar(); if (await rodar(sb.rpc("rc_meu_nome", { p_qra: q, p_dc: dc }), "✓ Nome atualizado")) { EU.qra = q; EU.dc = dc; render(); }
+    return;
+  }
   if (d.impdefm !== undefined) {
     return modal(`<div class="mh"><h2>Importar do Excel</h2>${X}</div><div class="sub">Envie uma planilha <b>.xlsx</b> (ou .csv) com uma linha por efetivo. A primeira linha pode ter os títulos das colunas:</div>
     <div class="plan-cols"><span><b>QRA</b> obrigatório</span><span>DC</span><span>Nível</span><span>Entrada</span><span>Recrutado por</span><span>Obs</span></div>
@@ -691,6 +768,15 @@ document.addEventListener("input", e => {
   ui._bt = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = document.getElementById(e.target.id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (er) { } } }, 250);
 });
 document.addEventListener("change", async e => {
+  if (e.target.id === "arqImg") {
+    const f = e.target.files[0], t = e.target.dataset.tipo; if (!f) return;
+    fechar(); toast("Enviando imagem…");
+    try {
+      const dados = await reduzirImagem(f, t);
+      if (await rodar(sb.rpc("rc_minha_imagem", { p_tipo: t, p_dados: dados }), t === "foto" ? "✓ Foto atualizada" : "✓ Fundo atualizado")) { D.eu[t] = dados; render(); }
+    } catch (er) { toast(er.message); }
+    return;
+  }
   if (e.target.id === "arqPlan") {
     const f = e.target.files[0]; if (!f) return;
     if (/\.xls$/i.test(f.name)) return toast("Arquivo .xls antigo: no Excel use Salvar como → .xlsx");

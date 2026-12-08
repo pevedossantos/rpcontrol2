@@ -496,6 +496,64 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- Perfil: foto, banner de fundo e nome (QRA/DC) de cada conta
+-- As imagens chegam já reduzidas pelo navegador (JPEG em texto).
+-- ---------------------------------------------------------------------
+create table if not exists public.rc_perfis (
+  user_id       uuid primary key references public.rc_contas(user_id) on delete cascade,
+  foto          text check (foto is null or (foto ~ '^data:image/(jpeg|png|webp);base64,' and length(foto) <= 250000)),
+  banner        text check (banner is null or (banner ~ '^data:image/(jpeg|png|webp);base64,' and length(banner) <= 600000)),
+  atualizado_em timestamptz not null default now()
+);
+
+-- conta ativa (liberada e não bloqueada)
+create or replace function public.rc_ativo() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select cargo <> 'pendente' and not bloqueado from public.rc_contas where user_id = auth.uid()), false);
+$$;
+
+-- muda o próprio nome no painel (QRA) e o DC
+create or replace function public.rc_meu_nome(p_qra text, p_dc text) returns void
+language plpgsql security definer set search_path = public as $$
+declare antigo text;
+begin
+  if not rc_ativo() then raise exception 'Sem acesso.'; end if;
+  p_qra := trim(coalesce(p_qra, '')); p_dc := trim(coalesce(p_dc, ''));
+  if length(p_qra) < 2 or length(p_qra) > 40 then raise exception 'O nome precisa ter de 2 a 40 caracteres.'; end if;
+  if length(p_dc) > 60 then raise exception 'DC muito longo.'; end if;
+  if exists (select 1 from rc_contas where lower(qra) = lower(p_qra) and user_id <> auth.uid()) then raise exception 'Já existe uma conta com esse nome.'; end if;
+  select qra into antigo from rc_contas where user_id = auth.uid();
+  update rc_contas set qra = p_qra, dc = p_dc where user_id = auth.uid();
+  if antigo is distinct from p_qra then perform rc_anotar('Mudou o nome', antigo || ' → ' || p_qra); end if;
+end $$;
+
+-- troca a própria foto ou banner (p_dados nulo = remover)
+create or replace function public.rc_minha_imagem(p_tipo text, p_dados text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not rc_ativo() then raise exception 'Sem acesso.'; end if;
+  if p_tipo not in ('foto', 'banner') then raise exception 'Tipo inválido.'; end if;
+  insert into rc_perfis (user_id) values (auth.uid()) on conflict (user_id) do nothing;
+  if p_tipo = 'foto' then update rc_perfis set foto = p_dados, atualizado_em = now() where user_id = auth.uid();
+  else update rc_perfis set banner = p_dados, atualizado_em = now() where user_id = auth.uid(); end if;
+end $$;
+
+-- perfil público de alguém: pela conta, ou pelo nome/DC (para efetivos que têm conta)
+create or replace function public.rc_ver_perfil(p_user uuid, p_qra text, p_dc text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare c rc_contas;
+begin
+  if not rc_ativo() then raise exception 'Sem acesso.'; end if;
+  if p_user is not null then select * into c from rc_contas where user_id = p_user; end if;
+  if c.user_id is null and coalesce(p_dc, '') <> '' then select * into c from rc_contas where lower(dc) = lower(trim(p_dc)) and cargo <> 'pendente' limit 1; end if;
+  if c.user_id is null and coalesce(p_qra, '') <> '' then select * into c from rc_contas where lower(qra) = lower(trim(p_qra)) and cargo <> 'pendente' limit 1; end if;
+  if c.user_id is null then return null; end if;
+  return jsonb_build_object('user_id', c.user_id, 'qra', c.qra, 'dc', c.dc, 'cargo', c.cargo, 'funcao', c.funcao, 'setor', c.setor,
+    'adm', c.adm, 'bloqueado', c.bloqueado, 'criado_em', c.criado_em,
+    'foto', (select foto from rc_perfis where user_id = c.user_id), 'banner', (select banner from rc_perfis where user_id = c.user_id));
+end $$;
+
+-- ---------------------------------------------------------------------
 -- Registro automático de mudanças em efetivos e DEFM
 -- ---------------------------------------------------------------------
 create or replace function public.rc_log_efetivo() returns trigger
@@ -538,6 +596,9 @@ alter table public.rc_solicitacoes  enable row level security;
 alter table public.rc_movimentacoes enable row level security;
 alter table public.rc_acessos       enable row level security;
 alter table public.rc_log           enable row level security;
+alter table public.rc_perfis        enable row level security;
+drop policy if exists rc_perfis_ler on public.rc_perfis;
+create policy rc_perfis_ler on public.rc_perfis for select to authenticated using (user_id = auth.uid() or public.rc_ativo());
 drop policy if exists rc_acessos_ler on public.rc_acessos;
 create policy rc_acessos_ler on public.rc_acessos for select to authenticated using (true);
 drop policy if exists rc_log_ler on public.rc_log;
@@ -574,20 +635,22 @@ create policy rc_solicitacoes_ler on public.rc_solicitacoes for select to authen
 drop policy if exists rc_movimentacoes_ler on public.rc_movimentacoes;
 create policy rc_movimentacoes_ler on public.rc_movimentacoes for select to authenticated using (public.rc_pode('mov') or public.rc_pode('geral'));
 
-grant select on public.rc_contas, public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log to authenticated;
+grant select on public.rc_contas, public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log, public.rc_perfis to authenticated;
 grant select, insert, update, delete on public.rc_efetivos, public.rc_defm, public.rc_presencas to authenticated;
 revoke all on public.rc_contas, public.rc_efetivos, public.rc_defm, public.rc_presencas,
-              public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log from anon;
+              public.rc_solicitacoes, public.rc_movimentacoes, public.rc_acessos, public.rc_log, public.rc_perfis from anon;
 revoke all on function public.rc_anotar(text,text) from public, anon, authenticated;
 
 revoke all on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
   public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
-  public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb) from public, anon;
+  public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
+  public.rc_meu_nome(text,text), public.rc_minha_imagem(text,text), public.rc_ver_perfil(uuid,text,text), public.rc_ativo() from public, anon;
 grant execute on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
   public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
   public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
   public.rc_eu(), public.rc_cargo(), public.rc_adm(), public.rc_alto(), public.rc_ve_setor(text), public.rc_ve_defm(),
-  public.rc_pode(text), public.rc_marca_setor(text)
+  public.rc_pode(text), public.rc_marca_setor(text),
+  public.rc_meu_nome(text,text), public.rc_minha_imagem(text,text), public.rc_ver_perfil(uuid,text,text), public.rc_ativo()
   to authenticated;
