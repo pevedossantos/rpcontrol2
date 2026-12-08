@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "8";
+const VERSAO = "9";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -56,13 +56,14 @@ async function carregar() {
   EU = eu;
   if (!EU || EU.cargo === "pendente" || EU.bloqueado) return;
   const { data: ac } = await sb.from("rc_acessos").select("*"); D.acessos = ac || [];
-  const desde = add(hoje(), -14);
+  const desde = add(hoje(), -14), ger = ui.ger || 0; // se algo for salvo durante a carga, não sobrescreve
+  const poe = (k, r) => { if ((ui.ger || 0) === ger) D[k] = r; };
   const jobs = [
     todos(() => sb.from("rc_efetivos").select("*").eq("ativo", true).order("qra")).then(r => D.efetivos = r),
-    todos(() => sb.from("rc_presencas").select("data,hora,setor,efetivo_id,status").gte("data", desde)).then(r => D.pres = r),
+    todos(() => sb.from("rc_presencas").select("data,hora,setor,efetivo_id,status").gte("data", desde)).then(r => poe("pres", r)),
     todos(() => sb.from("rc_solicitacoes").select("*").order("criado_em", { ascending: false })).then(r => D.sol = r)
   ];
-  if (pode("defm") || pode("mov")) jobs.push(todos(() => sb.from("rc_defm").select("*").order("qra")).then(r => D.defm = r)); else D.defm = [];
+  if (pode("defm") || pode("mov")) jobs.push(todos(() => sb.from("rc_defm").select("*").order("qra")).then(r => poe("defm", r))); else D.defm = [];
   if (pode("mov") || pode("geral")) jobs.push(todos(() => sb.from("rc_movimentacoes").select("*").order("criado_em", { ascending: false })).then(r => D.mov = r));
   if (ehAdm()) jobs.push(todos(() => sb.from("rc_contas").select("*").order("criado_em")).then(r => D.contas = r));
   await Promise.all(jobs);
@@ -498,14 +499,38 @@ async function rodar(p, ok) { // executa no banco e recarrega
 async function recarregarTudo() { try { await carregar(); ui.ultCarga = Date.now(); } catch (e) { console.error("recarregar", e); } render(); }
 
 /* ===== relatórios ===== */
+const PAT_SIGLA = ["REC", "SD", "SGT", "1º SGT", "SGT-MOR", "TEN", "CAP", "MAJ", "CEL", "MAJ-GEN", "TEN-GEN", "CEL-GEN", "GEN-ADJ", "FEDERAL"];
+const chaveCaixas = () => `rc2-caixas-${ui.setor}-${ui.data}`;
+function lerCaixas() { try { return JSON.parse(localStorage.getItem(chaveCaixas()) || "{}"); } catch (e) { return {}; } }
 function txtPresenca() {
-  const l = doSetor(ui.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra)); const g = v => l.filter(e => !ferias(e) && ui.sel[e.id] === v);
-  const fer = l.filter(e => ferias(e)), nm = l.filter(e => !ui.sel[e.id] && !ferias(e));
-  let s = `**📋 LISTA DE PRESENÇA · SETOR ${ui.setor.toUpperCase()}**\n**Roubo do Arsenal · ${ui.hora}h · ${fmt(ui.data)}**\n`;
-  [["p", "🟢 Presentes"], ["j", "🟡 Justificados"], ["o", "🔴 Off"]].forEach(([v, t]) => { const x = g(v); s += `\n${t} (${x.length})\n` + (x.length ? x.map(e => "• " + e.qra).join("\n") + "\n" : "—\n"); });
-  if (fer.length) s += `\n🔵 Férias (${fer.length})\n` + fer.map(e => "• " + e.qra).join("\n") + "\n";
-  if (nm.length) s += `\n⚪ Não marcados (${nm.length})\n` + nm.map(e => "• " + e.qra).join("\n") + "\n";
-  return s + `\n**Total: ${g("p").length}/${l.length} presentes**\n\n— ${EU.qra} · ${cargoLinha()}`;
+  const l = doSetor(ui.setor);
+  // presenças salvas do dia + o que está marcado agora (ainda não salvo) no evento aberto
+  const marc = {}; D.pres.filter(p => p.data === ui.data && p.setor === ui.setor).forEach(p => { (marc[p.efetivo_id] = marc[p.efetivo_id] || {})[p.hora] = p.status; });
+  Object.entries(ui.sel || {}).forEach(([id, v]) => { (marc[id] = marc[id] || {})[ui.hora] = v; if (!v) delete marc[id][ui.hora]; });
+  const cont = { p: 0, j: 0, o: 0, f: 0, n: 0 };
+  const linha = e => {
+    if (ferias(e)) { cont.f++; return HORAS.map(() => "🔵").join("   "); }
+    return HORAS.map(x => { const v = (marc[e.id] || {})[x]; if (v === "p") { cont.p++; return "🟢"; } if (v === "j") { cont.j++; return "🟡"; } if (v === "o") { cont.o++; return "🔴"; } cont.n++; return "⚪"; }).join("   ");
+  };
+  const bloco = (e, cmd) => `QRA: ${e.qra}\n${cmd ? "Patente" : "PATENTE"}: ${PAT_SIGLA[e.patente] || ""}\nDC: ${e.dc || "-"}\n${linha(e)}\n${HORAS.map(x => x + "H").join(" | ")}`;
+  const ord = (a, b) => b.patente - a.patente || a.qra.localeCompare(b.qra);
+  const f = k => l.filter(e => e.funcao === k).sort(ord);
+  let s = `📋Lista de presença diária\n📍SETOR: ${ui.setor.toUpperCase()}\n🗓️DATA: ${fmtBR(ui.data)}\n🎖️COMANDOS🎖️\n`;
+  [["1CMD", "1° CMD"], ["2CMD", "2° CMD"]].forEach(([k, t]) => f(k).forEach(e => { s += `\n🎖️${t}\n${bloco(e, true)}\n`; }));
+  const aux = [...f("1AUX"), ...f("2AUX")];
+  if (aux.length) s += `\n🎖️AUXILIARES\n` + aux.map(e => bloco(e)).join("\n\n") + "\n";
+  const ef = l.filter(e => !["1CMD", "2CMD", "1AUX", "2AUX"].includes(e.funcao)).sort(ord);
+  if (ef.length) s += `\nEFETIVOS\n` + ef.map(e => bloco(e)).join("\n\n") + "\n";
+  s += `\n\n🟢 Presença: ${cont.p}\n🟡 Faltas Justificadas: ${cont.j}\n🔴 Faltas sem justificativa: ${cont.o}\n🔵 Férias: ${cont.f}${cont.n ? `\n⚪ Não marcado: ${cont.n}` : ""}\n`;
+  const cx = lerCaixas(); const num = x => String(x).split("").map(d => d + "\uFE0F\u20E3").join("");
+  s += `\n:box: INFORM : CAIXAS\n` + HORAS.map(x => `${num(x)}🟰 ${(cx[x] || "").trim() || "-"}`).join("\n");
+  return s;
+}
+function relPresModal() {
+  const cx = lerCaixas();
+  modal(`<div class="mh"><h2>Relatório de presença</h2>${X}</div><div class="sub">Setor ${esc(ui.setor)} · ${fmtBR(ui.data)} · todos os eventos do dia</div>
+  <label>Caixas de cada evento</label><div class="grid5 caixas">${HORAS.map(x => `<div><small>${x}h</small><input class="cx" data-cx="${x}" value="${esc(cx[x] || "")}" placeholder="200/200" inputmode="numeric" autocomplete="off"></div>`).join("")}</div>
+  <div class="sub" style="margin:8px 0">Copie e cole no Discord.</div><textarea class="rel" id="relTxt" readonly>${esc(txtPresenca())}</textarea><button class="btn" data-copiar>Copiar</button>`);
 }
 function txtDefm() {
   const a = D.defm.filter(d => !d.setorizado && (!ui.defmF || d.nivel === ui.defmF));
@@ -590,7 +615,7 @@ document.addEventListener("click", async e => {
   if (d.novodefm !== undefined) return formDefm();
   if (d.editdefm) return formDefm(d.editdefm);
   if (d.reldefm !== undefined) return relModal("Relatório DEFM", txtDefm());
-  if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; x.off_desde = n === "off" ? hoje() : null; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : n === "off" ? `✓ ${x.qra} marcado como OFF` : "✓ Nível atualizado"); }
+  if (d.niv) { const [id, n] = d.niv.split("|"); const x = D.defm.find(y => y.id === id); if (x.nivel === n) return; x.nivel = n; x.off_desde = n === "off" ? hoje() : null; ui.ger = (ui.ger || 0) + 1; render(); return rodar(sb.from("rc_defm").update({ nivel: n }).eq("id", id), n === "set" ? `✓ ${x.qra} pronto para setorizar` : n === "off" ? `✓ ${x.qra} marcado como OFF` : "✓ Nível atualizado"); }
   if (d.salvardefm !== undefined) {
     const v = id => document.getElementById(id).value.trim(); const dados = { qra: v("dQra"), dc: v("dDc"), entrada: v("dEnt") || hoje(), obs: v("dObs") };
     if (!dados.qra) return toast("Informe o QRA"); fechar();
@@ -604,14 +629,14 @@ document.addEventListener("click", async e => {
   if (d.hora) { ui.hora = +d.hora; ui.sujo = false; return render(); }
   if (d.pr) { if (!marcaSetor(ui.setor)) return toast("Você não pode marcar presença neste setor"); const [id, v] = d.pr.split("|"); if (ui.sel[id] === v) delete ui.sel[id]; else ui.sel[id] = v; ui.sujo = true; return render(); }
   if (d.todos !== undefined) { doSetor(ui.setor).filter(x => !ferias(x)).forEach(x => ui.sel[x.id] = "p"); ui.sujo = true; return render(); }
-  if (d.relpres !== undefined) return relModal("Relatório de presença", txtPresenca());
+  if (d.relpres !== undefined) return relPresModal();
   if (d.salvarpres !== undefined) {
     if (!ui.sujo) return; const { data, hora, setor } = ui;
     const linhas = Object.entries(ui.sel).map(([efetivo_id, status]) => ({ data, hora, setor, efetivo_id, status, marcado_por: EU.qra }));
     const del = await sb.from("rc_presencas").delete().eq("data", data).eq("hora", hora).eq("setor", setor);
     if (del.error) return toast("Erro: " + del.error.message);
     if (linhas.length && !(await rodar(sb.from("rc_presencas").insert(linhas)))) return;
-    D.pres = D.pres.filter(p => !(p.data === data && p.hora === hora && p.setor === setor)).concat(linhas); ui.sujo = false; render();
+    ui.ger = (ui.ger || 0) + 1; D.pres = D.pres.filter(p => !(p.data === data && p.hora === hora && p.setor === setor)).concat(linhas); ui.sujo = false; render();
     return toast(`✓ Lista salva · ${setor} ${hora}h`);
   }
   // Efetivos (ADM)
@@ -660,6 +685,7 @@ document.addEventListener("click", async e => {
   if (d.importar !== undefined) { b.disabled = true; b.textContent = "Importando…"; const r = await rodar(sb.rpc("rc_importar"), x => "✓ " + x); if (r) await recarregarTudo(); else { b.disabled = false; b.textContent = "Importar dados antigos"; } return; }
 });
 document.addEventListener("input", e => {
+  if (e.target.classList.contains("cx")) { const cx = lerCaixas(); cx[e.target.dataset.cx] = e.target.value; try { localStorage.setItem(chaveCaixas(), JSON.stringify(cx)); } catch (er) { } const t = document.getElementById("relTxt"); if (t) t.value = txtPresenca(); return; }
   const alvo = { admBusca: "admQ", logBusca: "logQ" }[e.target.id]; if (!alvo) return;
   ui[alvo] = e.target.value; clearTimeout(ui._bt);
   ui._bt = setTimeout(() => { const pos = e.target.selectionStart; render(); const el = document.getElementById(e.target.id); if (el) { el.focus(); try { el.setSelectionRange(pos, pos); } catch (er) { } } }, 250);
