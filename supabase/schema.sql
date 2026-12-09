@@ -239,6 +239,9 @@ create table if not exists public.rc_defm (
   criado_em      timestamptz not null default now()
 );
 
+-- Migração: auxiliares da DEFM (equipe que ajuda na formação, separada dos recrutas)
+alter table public.rc_defm add column if not exists auxiliar boolean not null default false;
+
 -- Migração: nível OFF na DEFM (efetivo há dias sem entrar no RP) e desde quando
 alter table public.rc_defm add column if not exists off_desde date;
 do $$ begin

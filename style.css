@@ -305,3 +305,11 @@ nav .nc{display:none}
 .grp{font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--acc2);padding:14px 0 4px;border-top:1px solid var(--line)}
 .grp:first-of-type{border-top:0;padding-top:4px}.grp+.row{border-top:0}
 .chip.atual{opacity:.35;cursor:not-allowed}
+/* grupos e auxiliares */
+.grp span{color:var(--mut);font-weight:600;margin-left:4px}
+.tag.t-aux{color:var(--acc2);border-color:#c9a54a77;background:#c9a54a14}
+.tab-ca{margin-top:12px;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.tab-ca>div{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;padding:9px 12px;border-top:1px solid var(--line);font-size:13px}
+.tab-ca>div:first-child{border-top:0}.tab-ca .th{background:var(--card2);font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--mut)}
+.tab-ca b,.tab-ca .th span:not(:first-child){text-align:center}.tab-ca b{color:var(--acc2)}
+.tab-ca>div:last-child{background:#ffffff04}
