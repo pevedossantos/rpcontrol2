@@ -1,6 +1,6 @@
 // Abre rápido e funciona como app. Sempre busca a versão mais nova; usa a cópia salva só sem sinal.
 // Os dados (Supabase) nunca passam por aqui.
-const CACHE = "rc2-v12";
+const CACHE = "rc2-v13";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

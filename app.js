@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "12";
+const VERSAO = "13";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -276,7 +276,8 @@ function vEfetivos() {
 }
 function vPresenca() {
   carregarSel();
-  const l = doSetor(ui.setor).slice().sort((a, b) => a.qra.localeCompare(b.qra));
+  const ordF = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
+  const l = doSetor(ui.setor).slice().sort((a, b) => (ordF[a.funcao] ?? 9) - (ordF[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra));
   const feitos = new Set(D.pres.filter(p => p.data === ui.data && p.setor === ui.setor).map(p => p.hora));
   const n = v => Object.values(ui.sel).filter(x => x === v).length;
   const rel = cls => `<button class="btn dc ${cls}" style="margin:0 0 12px" data-relpres>${svg("rel")}Relatório de presença para o Discord</button>`;
@@ -285,10 +286,13 @@ function vPresenca() {
   <div class="sub" style="margin-top:8px"><span class="dot" style="position:static;display:inline-block;margin-right:5px"></span>evento com lista já salva</div></div>
   ${rel("so-pc")}</div><div class="lay-b"><div class="card"><div class="hrow"><h2>Setor ${esc(ui.setor)} · ${ui.hora}h</h2>${l.length ? `<button class="btn sm sec" data-todos>Todos presentes</button>` : ""}</div>`;
   if (!l.length) h += `<div class="sub" style="text-align:center;padding:14px">Nenhum efetivo neste setor.</div>`;
+  let grpAnt = null; const grupo = e => ["1CMD", "2CMD"].includes(e.funcao) ? "🎖️ Comandos" : ["1AUX", "2AUX"].includes(e.funcao) ? "🎖️ Auxiliares" : "Efetivos";
+  const funTxt = e => ({ "1CMD": "1° CMD · ", "2CMD": "2° CMD · ", "1AUX": "1° AUX · ", "2AUX": "2° AUX · " }[e.funcao] || "");
   l.forEach(e => {
-    const v = ui.sel[e.id] || "", fe = ferias(e);
-    if (fe) { h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>De férias até ${fmt5(fimFerias(fe))}</span></div><span class="tag t-ferias" style="width:140px;padding:11px 0">Férias</span></div>`; return; }
-    h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
+    const v = ui.sel[e.id] || "", fe = ferias(e), g = grupo(e);
+    if (g !== grpAnt) { h += `<div class="grp">${g}</div>`; grpAnt = g; }
+    if (fe) { h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>${funTxt(e)}De férias até ${fmt5(fimFerias(fe))}</span></div><span class="tag t-ferias" style="width:140px;padding:11px 0">Férias</span></div>`; return; }
+    h += `<div class="row"><div class="who"><b>${nomeLink("e:" + e.id, e.qra)}</b><span>${funTxt(e)}${v === "p" ? "Presente" : v === "j" ? "Justificado" : v === "o" ? "Off" : "Não marcado"}</span></div>
     <div class="pres"><button class="p ${v === "p" ? "on" : ""}" data-pr="${e.id}|p">P</button><button class="j ${v === "j" ? "on" : ""}" data-pr="${e.id}|j">J</button><button class="o ${v === "o" ? "on" : ""}" data-pr="${e.id}|o">OFF</button></div></div>`;
   });
   h += `<div class="leg"><span><i style="background:#5fbf7a"></i>P · presente</span><span><i style="background:#d9b44a"></i>J · justificado</span><span><i style="background:#d9705f"></i>OFF · ausente</span></div></div>${rel("so-cel")}</div></div>

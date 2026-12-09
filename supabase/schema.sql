@@ -155,6 +155,7 @@ begin
          setor  = case when p_cargo = 'cmd' then p_setor end,
          adm    = coalesce(p_adm, false)
    where user_id = p_user;
+  perform rc_sync_comando(p_user);
   perform rc_anotar('Definiu cargo', (select qra from rc_contas where user_id = p_user) || ' → ' || case p_cargo when 'adm' then 'Administrador' when 'defm' then 'DEFM' when 'cmd' then 'Comando' when 'tengen' then 'Tenente General'
           when 'celgen' then 'Coronel General' when 'adjunto' then 'General Adjunto' when 'federal' then 'Federal' else p_cargo end
           || coalesce(' ' || p_funcao, '') || coalesce(' · ' || p_setor, '') || case when coalesce(p_adm,false) then ' · ADM' else '' end);
@@ -558,6 +559,40 @@ begin
   return jsonb_build_object('user_id', c.user_id, 'qra', c.qra, 'dc', c.dc, 'cargo', c.cargo, 'funcao', c.funcao, 'setor', c.setor,
     'adm', c.adm, 'bloqueado', c.bloqueado, 'criado_em', c.criado_em,
     'foto', (select foto from rc_perfis where user_id = c.user_id), 'banner', (select banner from rc_perfis where user_id = c.user_id));
+end $$;
+
+-- ---------------------------------------------------------------------
+-- Conta de Comando = efetivo do setor com a função de 1º/2º Comando,
+-- para aparecer na lista de presença e no relatório.
+-- Liga pelo mesmo DC (ou mesmo QRA); se não houver, cria o efetivo.
+-- ---------------------------------------------------------------------
+create or replace function public.rc_sync_comando(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare c rc_contas; e rc_efetivos;
+begin
+  select * into c from rc_contas where user_id = p_user;
+  if c.user_id is null or c.cargo <> 'cmd' or c.setor is null or c.funcao is null then return; end if;
+  select * into e from rc_efetivos x
+   where (coalesce(c.dc, '') <> '' and lower(x.dc) = lower(c.dc)) or lower(x.qra) = lower(c.qra)
+   order by x.ativo desc, (coalesce(c.dc, '') <> '' and lower(x.dc) = lower(c.dc)) desc, x.criado_em desc limit 1;
+  if e.id is null then
+    insert into rc_efetivos (qra, dc, patente, setor, funcao, origem) values (c.qra, coalesce(c.dc, ''), 9, c.setor, c.funcao, 'conta');
+    insert into rc_movimentacoes (tipo, efetivo_nome, de, para, motivo, por_nome) values ('setor', c.qra, 'Conta de Comando', c.setor, 'Comando do setor', 'ADM');
+  elsif not (e.ativo and e.setor = c.setor and e.funcao is not distinct from c.funcao) then
+    if not e.ativo or e.setor <> c.setor then
+      insert into rc_movimentacoes (tipo, efetivo_nome, de, para, motivo, por_nome)
+      values ('transf', e.qra, case when e.ativo then e.setor else 'Fora dos setores' end, c.setor, 'Comando do setor', 'ADM');
+    end if;
+    update rc_efetivos set setor = c.setor, funcao = c.funcao, ativo = true,
+           dc = case when coalesce(dc, '') = '' then coalesce(c.dc, '') else dc end
+     where id = e.id;
+  end if;
+end $$;
+revoke all on function public.rc_sync_comando(uuid) from public, anon, authenticated;
+
+-- liga as contas de Comando que já existem
+do $$ declare u uuid; begin
+  for u in select user_id from public.rc_contas where cargo = 'cmd' loop perform public.rc_sync_comando(u); end loop;
 end $$;
 
 -- ---------------------------------------------------------------------
