@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "13";
+const VERSAO = "14";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;

@@ -680,8 +680,17 @@ create policy rc_efetivos_editar on public.rc_efetivos for update to authenticat
 drop policy if exists rc_efetivos_apagar on public.rc_efetivos;
 create policy rc_efetivos_apagar on public.rc_efetivos for delete to authenticated using (public.rc_pode('editar_efetivos'));
 
+-- DEFM: quem tem a aba DEFM vê e edita; quem tem Movimentação/Setorizar também VÊ (para setorizar)
 drop policy if exists rc_defm_tudo on public.rc_defm;
-create policy rc_defm_tudo on public.rc_defm for all to authenticated using (public.rc_ve_defm()) with check (public.rc_ve_defm());
+drop policy if exists rc_defm_ler on public.rc_defm;
+create policy rc_defm_ler on public.rc_defm for select to authenticated
+  using (public.rc_ve_defm() or public.rc_pode('mov') or public.rc_pode('setorizar'));
+drop policy if exists rc_defm_criar on public.rc_defm;
+create policy rc_defm_criar on public.rc_defm for insert to authenticated with check (public.rc_ve_defm());
+drop policy if exists rc_defm_editar on public.rc_defm;
+create policy rc_defm_editar on public.rc_defm for update to authenticated using (public.rc_ve_defm()) with check (public.rc_ve_defm());
+drop policy if exists rc_defm_apagar on public.rc_defm;
+create policy rc_defm_apagar on public.rc_defm for delete to authenticated using (public.rc_ve_defm());
 
 drop policy if exists rc_presencas_tudo on public.rc_presencas;
 drop policy if exists rc_presencas_ler on public.rc_presencas;
