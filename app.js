@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "17";
+const VERSAO = "18";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -395,10 +395,10 @@ function vGeral() {
   let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Exército de Solano · visão geral</h2><div class="stats"><div class="stat s-gold"><b>${nEf}</b><span>Efetivos nos setores</span></div><div class="stat s-gold"><b>${emDefm.length}</b><span>Na DEFM</span></div><div class="stat s-warn"><b>${emDefm.filter(d => d.nivel === "set").length}</b><span>Aguardando setor</span></div></div>
   <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div>
   <div class="card"><h2>Comando e auxiliares</h2><div class="stats"><div class="stat s-gold"><b>${nCmd}</b><span>Comandos</span></div><div class="stat s-gold"><b>${nAux}</b><span>Auxiliares dos setores</span></div><div class="stat s-gold"><b>${auxDefm}</b><span>Auxiliares da DEFM</span></div></div>
-  <div class="tab-ca"><div class="th"><span>Setor</span><span>CMD</span><span>AUX</span><span>Efetivos</span></div>${SETORES.map(s => { const l = doSetor(s), a = l.filter(eCmd).length, x = l.filter(eAux).length; return `<div><span>${s}</span><b>${a}</b><b>${x}</b><b>${l.length - a - x}</b></div>`; }).join("")}
-  <div><span>DEFM</span><b>—</b><b>${auxDefm}</b><b>${emDefm.length}</b></div></div></div></div><div class="lay-b"><div class="card"><h2>Setores</h2>`;
+  <div class="tab-ca"><div class="th"><span>Setor</span><span>CMD</span><span>AUX</span><span>Efetivos</span></div>${SETORES.map(s => { const l = doSetor(s), a = l.filter(eCmd).length, x = l.filter(eAux).length; return `<div class="clic" data-versetor="${s}"><span class="setlink">${s} ›</span><b>${a}</b><b>${x}</b><b>${l.length - a - x}</b></div>`; }).join("")}
+  <div class="clic" data-versetor="DEFM"><span class="setlink">DEFM ›</span><b>—</b><b>${auxDefm}</b><b>${emDefm.length}</b></div></div></div></div><div class="lay-b"><div class="card"><h2>Setores</h2>`;
   SETORES.forEach(s => { const l = doSetor(s); const a = l.filter(e => !ferias(e) && status(e.id)[0] === "ativo").length; const pct = l.length ? Math.round(a / l.length * 100) : 0;
-    h += `<div class="row" style="display:block"><div style="display:flex;justify-content:space-between"><b>Setor ${s}</b><span class="sub">${l.filter(eCmd).length} CMD · ${l.filter(eAux).length} AUX · ${l.length - l.filter(eCmd).length - l.filter(eAux).length} efetivos · <span style="color:var(--okt)">${pct}% ativos</span></span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; });
+    h += `<div class="row clic" data-versetor="${s}" style="display:block"><div style="display:flex;justify-content:space-between"><b class="setlink">Setor ${s} ›</b><span class="sub">${l.filter(eCmd).length} CMD · ${l.filter(eAux).length} AUX · ${l.length - l.filter(eCmd).length - l.filter(eAux).length} efetivos · <span style="color:var(--okt)">${pct}% ativos</span></span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; });
   h += `</div>`;
   if (D.mov.length) { h += `<div class="card"><h2>Últimas movimentações</h2>`; D.mov.slice(0, 4).forEach(m => h += movLinha(m)); h += `</div>`; }
   return h + `</div></div>`;
@@ -461,6 +461,33 @@ function recorteImg() {
   cx.drawImage(C.img, ((m.fw - m.w) / 2 + C.x) * k, ((m.fh - m.h) / 2 + C.y) * k, m.w * k, m.h * k);
   for (const q of [0.86, 0.76, 0.64, 0.52, 0.4]) { const d = cv.toDataURL("image/jpeg", q); if (d.length <= max) return d; }
   throw new Error("Imagem grande demais");
+}
+
+/* ===== lista de quem faz parte do setor (ao tocar no nome do setor) ===== */
+function abrirSetor(s) {
+  const linha = (nome, alvo, info, tag) => `<div class="row">${tag}<div class="who"><b>${nomeLink(alvo, nome)}</b><span>${info}</span></div></div>`;
+  let corpo = "", titulo, resumo;
+  if (s === "DEFM") {
+    const ax = D.defm.filter(d => !d.setorizado && d.auxiliar).sort((a, b) => a.qra.localeCompare(b.qra));
+    const rc = D.defm.filter(d => !d.setorizado && !d.auxiliar).sort((a, b) => "setavainioff".indexOf(a.nivel) - "setavainioff".indexOf(b.nivel) || a.qra.localeCompare(b.qra));
+    titulo = "DEFM"; resumo = `${ax.length} auxiliar${ax.length === 1 ? "" : "es"} · ${rc.length} em formação`;
+    const corN = { ini: "meio", ava: "ativo", set: "meio", off: "inativo" };
+    if (ax.length) corpo += `<div class="grp">🎖️ Auxiliares da DEFM <span>${ax.length}</span></div>` + ax.map(d => linha(d.qra, "n:" + d.qra, `Auxiliar${d.dc ? " · DC: " + esc(d.dc) : ""}`, `<span class="tag t-aux">AUX</span>`)).join("");
+    corpo += `<div class="grp">Em formação <span>${rc.length}</span></div>` + (rc.length ? rc.map(d => linha(d.qra, "n:" + d.qra, `${dias(d.entrada)} dia${dias(d.entrada) === 1 ? "" : "s"} na DEFM${d.dc ? " · DC: " + esc(d.dc) : ""}`, `<span class="tag t-${d.nivel === "off" ? "inativo" : corN[d.nivel]}">${NIV[d.nivel]}</span>`)).join("") : `<div class="sub vazia">Ninguém em formação.</div>`);
+  } else {
+    const l = doSetor(s), ord = { "1CMD": 0, "2CMD": 1, "1AUX": 2, "2AUX": 3 };
+    const g = e => ["1CMD", "2CMD"].includes(e.funcao) ? "cmd" : ["1AUX", "2AUX"].includes(e.funcao) ? "aux" : "ef", nG = k => l.filter(e => g(e) === k).length;
+    titulo = "Setor " + s; resumo = `${nG("cmd")} CMD · ${nG("aux")} AUX · ${nG("ef")} efetivos`;
+    const FUN = { "1CMD": "1° CMD", "2CMD": "2° CMD", "1AUX": "1° AUX", "2AUX": "2° AUX" }; let ant = null;
+    l.slice().sort((a, b) => (ord[a.funcao] ?? 9) - (ord[b.funcao] ?? 9) || b.patente - a.patente || a.qra.localeCompare(b.qra)).forEach(e => {
+      const k = g(e); if (k !== ant) { corpo += `<div class="grp">${{ cmd: "🎖️ Comandos", aux: "🎖️ Auxiliares", ef: "Efetivos" }[k]} <span>${nG(k)}</span></div>`; ant = k; }
+      const st = status(e.id), fe = ferias(e);
+      corpo += linha(e.qra, "e:" + e.id, `${FUN[e.funcao] ? FUN[e.funcao] + " · " : ""}${PAT[e.patente] || ""}${e.dc ? " · DC: " + esc(e.dc) : ""}`, fe ? `<span class="tag t-ferias">Férias</span>` : `<span class="tag t-${st[0]}">${st[1]}</span>`);
+    });
+    if (!l.length) corpo = `<div class="sub vazia">Ninguém neste setor.</div>`;
+  }
+  const ir = s === "DEFM" ? (pode("defm") ? `<button class="btn sec" data-irsetor="DEFM">Abrir a DEFM</button>` : "") : (pode("setores") ? `<button class="btn sec" data-irsetor="${s}">Abrir o Setor ${s}</button>` : "");
+  modal(`<div class="mh"><div><h2>${esc(titulo)}</h2><div class="sub">${resumo}</div></div>${X}</div><div class="lista-setor">${corpo}</div>${ir}`);
 }
 
 /* ===== cartão de perfil (ao tocar no nome) ===== */
@@ -657,10 +684,11 @@ function txtDefm() {
 /* ===== ações ===== */
 document.addEventListener("click", async e => {
   const linhaAux = e.target.closest("[data-editdefmaux]"); if (linhaAux && !e.target.closest("button")) return formDefm(linhaAux.dataset.editdefmaux);
+  const linhaSet = e.target.closest("[data-versetor]"); if (linhaSet && !e.target.closest("button")) return abrirSetor(linhaSet.dataset.versetor);
   const linhaPv = e.target.closest("[data-pvlinha]"); if (linhaPv && !e.target.closest("button")) return abrirPerfil(linhaPv.dataset.pvlinha);
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
   if (EU_REAL) {
-    const livres = ["tab", "ssub", "setor", "hora", "defmf", "solf", "soltipo", "pv", "fechar", "perfil", "relpres", "reldefm", "copiar", "sairvc", "sair", "modo", "recarregar"];
+    const livres = ["irsetor", "tab", "ssub", "setor", "hora", "defmf", "solf", "soltipo", "pv", "fechar", "perfil", "relpres", "reldefm", "copiar", "sairvc", "sair", "modo", "recarregar"];
     const ks = Object.keys(d); if (ks.length && !ks.every(k => livres.includes(k))) { if (b.closest(".sheet")) fechar(); return toast("👁 Modo visualização: ações bloqueadas"); }
   }
   if (d.modo) { ui.modo = d.modo; ui.erroLogin = ""; return render(); }
@@ -694,6 +722,7 @@ document.addEventListener("click", async e => {
   }
   if (d.sairvc !== undefined) { if (!EU_REAL) return; EU = EU_REAL; EU_REAL = null; ui.verComo = null; ui.tab = "admin"; render(); window.scrollTo(0, 0); await recarregarTudo(); return; }
   if (d.pv) { e.stopPropagation(); return abrirPerfil(d.pv); }
+  if (d.irsetor) { fechar(); if (d.irsetor === "DEFM") ui.tab = "defm"; else { ui.tab = "setores"; ui.setor = d.irsetor; ui.setSub = "efetivos"; } return setTimeout(() => { render(); window.scrollTo(0, 0); }, 60); }
   if (d.pfeditef) { fechar(); return setTimeout(() => formEf(d.pfeditef), 60); }
   if (d.pfconta) { fechar(); return setTimeout(() => formConta(d.pfconta), 60); }
   if (d.imgacao) {

@@ -323,3 +323,10 @@ body:has(.vc) header{padding-top:12px}
 @media (min-width:1000px){.vc{position:fixed;left:var(--lado);right:0;top:0;padding:10px 32px}body:has(.vc) main.wrap{padding-top:84px}}
 .adm-topo .btn{white-space:nowrap;flex:none}
 @media (max-width:440px){.vc-t small{display:none}.vc-t{font-size:12.5px}.vc .btn{padding:0 10px;font-size:11px}}
+/* lista do setor (Geral) */
+.setlink{color:var(--acc2)}.clic:hover .setlink{text-decoration:underline;text-underline-offset:3px}
+.tab-ca>div.clic{cursor:pointer}.tab-ca>div.clic:hover{background:#c9a54a0f}
+.lista-setor{max-height:60vh;overflow-y:auto;margin:4px -4px 0;padding:0 4px}
+.lista-setor .grp:first-child{border-top:0;padding-top:2px}
+.lista-setor .tag{flex:none}
+.mh .sub{margin-top:2px}
