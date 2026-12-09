@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "18";
+const VERSAO = "19";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -393,13 +393,9 @@ function vGeral() {
   const eCmd = e => ["1CMD", "2CMD"].includes(e.funcao), eAux = e => ["1AUX", "2AUX"].includes(e.funcao);
   const nCmd = D.efetivos.filter(eCmd).length, nAux = D.efetivos.filter(eAux).length, nEf = D.efetivos.length - nCmd - nAux;
   let h = `<div class="lay"><div class="lay-a"><div class="card"><h2>Exército de Solano · visão geral</h2><div class="stats"><div class="stat s-gold"><b>${nEf}</b><span>Efetivos nos setores</span></div><div class="stat s-gold"><b>${emDefm.length}</b><span>Na DEFM</span></div><div class="stat s-warn"><b>${emDefm.filter(d => d.nivel === "set").length}</b><span>Aguardando setor</span></div></div>
-  <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div>
-  <div class="card"><h2>Comando e auxiliares</h2><div class="stats"><div class="stat s-gold"><b>${nCmd}</b><span>Comandos</span></div><div class="stat s-gold"><b>${nAux}</b><span>Auxiliares dos setores</span></div><div class="stat s-gold"><b>${auxDefm}</b><span>Auxiliares da DEFM</span></div></div>
-  <div class="tab-ca"><div class="th"><span>Setor</span><span>CMD</span><span>AUX</span><span>Efetivos</span></div>${SETORES.map(s => { const l = doSetor(s), a = l.filter(eCmd).length, x = l.filter(eAux).length; return `<div class="clic" data-versetor="${s}"><span class="setlink">${s} ›</span><b>${a}</b><b>${x}</b><b>${l.length - a - x}</b></div>`; }).join("")}
-  <div class="clic" data-versetor="DEFM"><span class="setlink">DEFM ›</span><b>—</b><b>${auxDefm}</b><b>${emDefm.length}</b></div></div></div></div><div class="lay-b"><div class="card"><h2>Setores</h2>`;
-  SETORES.forEach(s => { const l = doSetor(s); const a = l.filter(e => !ferias(e) && status(e.id)[0] === "ativo").length; const pct = l.length ? Math.round(a / l.length * 100) : 0;
-    h += `<div class="row clic" data-versetor="${s}" style="display:block"><div style="display:flex;justify-content:space-between"><b class="setlink">Setor ${s} ›</b><span class="sub">${l.filter(eCmd).length} CMD · ${l.filter(eAux).length} AUX · ${l.length - l.filter(eCmd).length - l.filter(eAux).length} efetivos · <span style="color:var(--okt)">${pct}% ativos</span></span></div><div class="bar"><i style="width:${pct}%"></i></div></div>`; });
-  h += `</div>`;
+  <div class="stats" style="margin-top:6px"><div class="stat s-ok"><b>${c("ativo")}</b><span>Ativos</span></div><div class="stat s-warn"><b>${c("meio")}</b><span>Meio ativos</span></div><div class="stat s-bad"><b>${c("inativo")}</b><span>Inativos</span></div></div></div></div><div class="lay-b"><div class="card"><h2>Comando e auxiliares</h2><div class="stats"><div class="stat s-gold"><b>${nCmd}</b><span>Comandos</span></div><div class="stat s-gold"><b>${nAux}</b><span>Auxiliares dos setores</span></div><div class="stat s-gold"><b>${auxDefm}</b><span>Auxiliares da DEFM</span></div></div>
+  <div class="tab-ca tab-ca5"><div class="th"><span>Setor</span><span>CMD</span><span>AUX</span><span>Efetivos</span><span>Ativos</span></div>${SETORES.map(s => { const l = doSetor(s), a = l.filter(eCmd).length, x = l.filter(eAux).length, at = l.filter(e => !ferias(e) && status(e.id)[0] === "ativo").length, pct = l.length ? Math.round(at / l.length * 100) : 0; return `<div class="clic" data-versetor="${s}"><span class="setlink">${s} ›</span><b>${a}</b><b>${x}</b><b>${l.length - a - x}</b><b class="pct"><em style="color:${pct >= 60 ? "var(--okt)" : pct >= 30 ? "#e0be5c" : "#e48a7e"}">${pct}%</em><i class="mini"><i style="width:${pct}%"></i></i></b></div>`; }).join("")}
+  <div class="clic" data-versetor="DEFM"><span class="setlink">DEFM ›</span><b>—</b><b>${auxDefm}</b><b>${emDefm.length}</b><b class="pct"><em class="sub">—</em></b></div></div><div class="sub" style="margin-top:8px">Toque no nome do setor para ver quem faz parte. Ativos = 3 ou mais presenças nos últimos 7 dias.</div></div>`;
   if (D.mov.length) { h += `<div class="card"><h2>Últimas movimentações</h2>`; D.mov.slice(0, 4).forEach(m => h += movLinha(m)); h += `</div>`; }
   return h + `</div></div>`;
 }

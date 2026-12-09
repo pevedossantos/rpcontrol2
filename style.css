@@ -330,3 +330,7 @@ body:has(.vc) header{padding-top:12px}
 .lista-setor .grp:first-child{border-top:0;padding-top:2px}
 .lista-setor .tag{flex:none}
 .mh .sub{margin-top:2px}
+/* Geral: tabela com coluna Ativos */
+.tab-ca5>div{grid-template-columns:1.25fr .8fr .8fr 1fr 1.2fr}
+.tab-ca .pct{display:flex;flex-direction:column;align-items:center;gap:4px}.tab-ca .pct em{font-style:normal;font-weight:700}
+.tab-ca .mini{display:block;width:44px;height:3px;border-radius:2px;background:var(--line);overflow:hidden}.tab-ca .mini i{display:block;height:100%;background:var(--acc)}
