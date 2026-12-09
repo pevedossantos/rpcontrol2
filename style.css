@@ -313,3 +313,13 @@ nav .nc{display:none}
 .tab-ca>div:first-child{border-top:0}.tab-ca .th{background:var(--card2);font-size:10.5px;letter-spacing:1px;text-transform:uppercase;color:var(--mut)}
 .tab-ca b,.tab-ca .th span:not(:first-child){text-align:center}.tab-ca b{color:var(--acc2)}
 .tab-ca>div:last-child{background:#ffffff04}
+/* modo "Ver como" do ADM */
+.vc{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(var(--sat) + 8px) 14px 8px;background:#2a2414;border-bottom:1px solid #c9a54a88;color:var(--txt)}
+.vc-t{font-size:13px;line-height:1.3;min-width:0}.vc-t b{color:var(--acc2)}.vc-t small{display:block;font-size:11px;color:var(--mut)}
+.vc .btn{flex:none;margin:0;width:auto;padding:0 14px}
+.vc-op{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+body:has(.vc) header{padding-top:12px}
+.acoes .btn svg,.hrow .btn svg{width:17px;height:17px}
+@media (min-width:1000px){.vc{position:fixed;left:var(--lado);right:0;top:0;padding:10px 32px}body:has(.vc) main.wrap{padding-top:84px}}
+.adm-topo .btn{white-space:nowrap;flex:none}
+@media (max-width:440px){.vc-t small{display:none}.vc-t{font-size:12.5px}.vc .btn{padding:0 10px;font-size:11px}}

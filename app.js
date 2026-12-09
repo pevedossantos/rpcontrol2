@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "16";
+const VERSAO = "17";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -43,6 +43,9 @@ async function todos(q) { // busca em páginas de 1000
 
 /* ===== estado ===== */
 let EU = null;
+let EU_REAL = null; // modo "Ver como" do ADM: EU vira o cargo simulado e EU_REAL guarda o ADM
+const simular = (base, v) => ({ ...base, cargo: v.cargo, funcao: v.cargo === "cmd" ? v.funcao : null, setor: v.cargo === "cmd" ? v.setor : null, adm: false, bloqueado: false, qra: v.qra || base.qra, dc: v.qra ? (v.dc || "") : base.dc });
+const rotuloVC = v => (v.qra ? v.qra + " · " : "") + (v.cargo === "cmd" ? `${v.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${v.setor}` : CARGO_NOME[v.cargo]);
 const D = { efetivos: [], defm: [], pres: [], sol: [], mov: [], contas: [], acessos: [], log: [], eu: {} };
 const ui = { fase: "carregando", modo: "entrar", erroLogin: "", tab: "", setSub: "efetivos", setor: "Sul", hora: 19, data: hoje(), sel: {}, chave: "", sujo: false, defmF: "", movSel: {}, solF: "pend", solTipo: "", fDias: 1 };
 const ehAdm = () => !!EU && (EU.adm || EU.cargo === "adm") && !EU.bloqueado;
@@ -58,6 +61,7 @@ async function carregar() {
   const { data: eu, error } = await sb.from("rc_contas").select("*").eq("user_id", (await sb.auth.getUser()).data.user.id).maybeSingle();
   if (error) throw error;
   EU = eu;
+  if (ui.verComo && eu && (eu.adm || eu.cargo === "adm") && !eu.bloqueado) { EU_REAL = eu; EU = simular(eu, ui.verComo); } else { EU_REAL = null; ui.verComo = null; }
   if (!EU || EU.cargo === "pendente" || EU.bloqueado) return;
   const { data: ac } = await sb.from("rc_acessos").select("*"); D.acessos = ac || [];
   const { data: pf } = await sb.from("rc_perfis").select("foto,banner").eq("user_id", EU.user_id).maybeSingle(); D.eu = pf || {};
@@ -87,7 +91,7 @@ const doSetor = s => D.efetivos.filter(e => e.setor === s);
 function carregarSel() { const k = ui.data + "|" + ui.hora + "|" + ui.setor; if (ui.chave === k && ui.sujo) return; ui.chave = k; ui.sel = {}; D.pres.filter(p => p.data === ui.data && p.hora === ui.hora && p.setor === ui.setor).forEach(p => ui.sel[p.efetivo_id] = p.status); ui.sujo = false; }
 
 /* ===== ícones ===== */
-const I = { camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', planilha: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
+const I = { olho: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>', camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', editar: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>', x: '<path d="M6 6l12 12M18 6 6 18"/>', planilha: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 3v18"/>',
   defm: '<path d="M12 3 3 7.5l9 4.5 9-4.5z"/><path d="M6 9.5V15c0 1.7 2.7 3 6 3s6-1.3 6-3V9.5"/><path d="M21 7.5V13"/>',
   setores: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
   mov: '<path d="M4 8h13M13 4l4 4-4 4"/><path d="M20 16H7M11 12l-4 4 4 4"/>',
@@ -500,7 +504,7 @@ const cargoConta = c => c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2�
 function vAdmin() {
   const sub = ui.admSub || "contas";
   const pend = D.contas.filter(c => c.cargo === "pendente").length;
-  let h = `<div class="card adm-topo"><h2 style="margin:0">Administração</h2><div class="sub">Contas, acessos de cada cargo, registro de atividades e dados.</div></div>
+  let h = `<div class="card adm-topo"><div class="hrow" style="margin:0"><div><h2 style="margin:0">Administração</h2><div class="sub">Contas, acessos de cada cargo, registro de atividades e dados.</div></div><button class="btn sm sec" data-vercomo>${svg("olho")}Ver como…</button></div></div>
   <div class="seg seg4">${[["contas", "Contas" + (pend ? ` <span class="cnt">${pend}</span>` : "")], ["acessos", "Acessos"], ["registro", "Registro"], ["dados", "Dados"]].map(([k, n]) => `<button class="${sub === k ? "on" : ""}" data-admsub="${k}">${n}</button>`).join("")}</div>`;
   return h + ({ contas: vAdmContas, acessos: vAdmAcessos, registro: vAdmRegistro, dados: vAdmDados }[sub])();
 }
@@ -518,7 +522,7 @@ function vAdmContas() {
     <span>${c.cargo === "pendente" ? "Aguardando liberação" : cargoConta(c)}${c.adm && c.cargo !== "adm" ? " · ADM" : ""}${c.bloqueado ? ' · <b style="color:#e48a7e">BLOQUEADA</b>' : ""}</span>
     <span>${interno ? "login: " + esc(c.email.split("@")[0].toUpperCase()) : esc(c.email)}${c.dc ? " · DC: " + esc(c.dc) : ""} · desde ${fmt(c.criado_em)}</span></div>
     ${c.cargo === "pendente" ? `<div class="duo"><button class="btn no" data-remconta="${c.user_id}">Recusar</button><button class="btn ok" data-editconta="${c.user_id}">Liberar</button></div>`
-      : `<div class="acoes"><button class="btn sm sec" data-editconta="${c.user_id}">Cargo</button>${eu ? "" : `<button class="btn sm sec" data-senhaconta="${c.user_id}">Senha</button><button class="btn sm ${c.bloqueado ? "ok" : "no"}" data-bloq="${c.user_id}|${c.bloqueado ? 0 : 1}">${c.bloqueado ? "Desbloquear" : "Bloquear"}</button>`}</div>`}</div>`;
+      : `<div class="acoes"><button class="btn sm sec" data-editconta="${c.user_id}">Cargo</button>${eu || c.adm || c.cargo === "adm" || c.bloqueado ? "" : `<button class="btn sm sec" data-vcconta="${c.user_id}" title="Ver o painel como essa conta">${svg("olho")}</button>`}${eu ? "" : `<button class="btn sm sec" data-senhaconta="${c.user_id}">Senha</button><button class="btn sm ${c.bloqueado ? "ok" : "no"}" data-bloq="${c.user_id}|${c.bloqueado ? 0 : 1}">${c.bloqueado ? "Desbloquear" : "Bloquear"}</button>`}</div>`}</div>`;
   });
   return h + `</div></div>`;
 }
@@ -569,7 +573,8 @@ function render() {
   if (ui.fase !== "pronto") { r.innerHTML = `<div class="loading">Carregando…</div>`; return; }
   const A = abas(); if (ui.tab !== "perfil" && !(ui.tab === "admin" && ehAdm()) && !A.includes(ui.tab)) ui.tab = A.includes("geral") ? "geral" : (A[0] || "perfil");
   const y = window.scrollY;
-  r.innerHTML = `<aside class="lado">${header()}${nav()}</aside><main class="wrap t-${ui.tab} ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil, admin: vAdmin }[ui.tab]()}</main>`;
+  const faixa = EU_REAL ? `<div class="vc"><span class="vc-t">👁 Vendo como <b>${esc(rotuloVC(ui.verComo))}</b><small>Só visualização: as ações ficam bloqueadas</small></span><button class="btn sm" data-sairvc>Voltar ao ADM</button></div>` : "";
+  r.innerHTML = `${faixa}<aside class="lado">${header()}${nav()}</aside><main class="wrap t-${ui.tab} ${ui.tab === "setores" && ui.setSub === "presenca" ? "barra" : ""}">${{ defm: vDefm, setores: vSetores, mov: vMov, sol: vSol, geral: vGeral, perfil: vPerfil, admin: vAdmin }[ui.tab]()}</main>`;
   window.scrollTo(0, render.ult === ui.tab ? y : 0); render.ult = ui.tab;
 }
 function toast(t) { const e = document.getElementById("toast"); e.textContent = t; e.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove("show"), 2600); }
@@ -654,12 +659,40 @@ document.addEventListener("click", async e => {
   const linhaAux = e.target.closest("[data-editdefmaux]"); if (linhaAux && !e.target.closest("button")) return formDefm(linhaAux.dataset.editdefmaux);
   const linhaPv = e.target.closest("[data-pvlinha]"); if (linhaPv && !e.target.closest("button")) return abrirPerfil(linhaPv.dataset.pvlinha);
   const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if (EU_REAL) {
+    const livres = ["tab", "ssub", "setor", "hora", "defmf", "solf", "soltipo", "pv", "fechar", "perfil", "relpres", "reldefm", "copiar", "sairvc", "sair", "modo", "recarregar"];
+    const ks = Object.keys(d); if (ks.length && !ks.every(k => livres.includes(k))) { if (b.closest(".sheet")) fechar(); return toast("👁 Modo visualização: ações bloqueadas"); }
+  }
   if (d.modo) { ui.modo = d.modo; ui.erroLogin = ""; return render(); }
   if (d.sair !== undefined) { await sb.auth.signOut(); location.reload(); return; }
   if (d.recarregar !== undefined) return entrar();
   if (d.fechar !== undefined) return fechar();
   if (d.tab) { ui.tab = d.tab; render(); window.scrollTo(0, 0); if (!ui.sujo && Date.now() - (ui.ultCarga || 0) > 5000) { ui.ultCarga = Date.now(); await recarregarTudo(); } return; }
   if (d.perfil !== undefined) { ui.tab = "perfil"; render(); return window.scrollTo(0, 0); }
+  if (d.vercomo !== undefined) {
+    ui.vcCargo = ui.vcCargo || "cmd"; ui.vcSetor = ui.vcSetor || "Sul"; ui.vcFun = ui.vcFun || "1CMD";
+    const op = [["defm", "DEFM"], ["cmd", "Comando de setor"], ["tengen", "Tenente General"], ["celgen", "Coronel General"], ["adjunto", "General Adjunto"], ["federal", "Federal"]];
+    const corpo = () => `<div class="mh"><h2>Ver o painel como…</h2>${X}</div><div class="sub">Você vê exatamente as abas e botões desse cargo, do jeito que está em Acessos. Nada pode ser alterado nesse modo.</div>
+      <label>Cargo</label><div class="vc-op">${op.map(([k, n]) => `<button class="chip ${ui.vcCargo === k ? "on" : ""}" data-vccargo="${k}">${n}</button>`).join("")}</div>
+      ${ui.vcCargo === "cmd" ? `<label>Setor</label><div class="grid4">${SETORES.map(s => `<button class="chip ${ui.vcSetor === s ? "on" : ""}" data-vcsetor="${s}">${s}</button>`).join("")}</div>
+      <label>Função</label><div class="grid4" style="grid-template-columns:1fr 1fr">${[["1CMD", "1º Comando"], ["2CMD", "2º Comando"]].map(([k, n]) => `<button class="chip ${ui.vcFun === k ? "on" : ""}" data-vcfun="${k}">${n}</button>`).join("")}</div>` : ""}
+      <button class="btn" data-vcentrar>${svg("olho")}Ver como ${ui.vcCargo === "cmd" ? `${ui.vcFun === "1CMD" ? "1º" : "2º"} Comando · ${ui.vcSetor}` : CARGO_NOME[ui.vcCargo]}</button>
+      <div class="sub" style="margin-top:10px;text-align:center">Também dá para ver como uma conta específica em Administração › Contas.</div>`;
+    ui.vcRedesenha = () => { document.getElementById("sheet").innerHTML = corpo(); };
+    return modal(corpo());
+  }
+  if (d.vccargo) { ui.vcCargo = d.vccargo; return ui.vcRedesenha(); }
+  if (d.vcsetor) { ui.vcSetor = d.vcsetor; return ui.vcRedesenha(); }
+  if (d.vcfun) { ui.vcFun = d.vcfun; return ui.vcRedesenha(); }
+  if (d.vcentrar !== undefined || d.vcconta) {
+    let v;
+    if (d.vcconta) { const c = D.contas.find(x => x.user_id === d.vcconta); if (!c || c.cargo === "pendente") return; v = { cargo: c.cargo, funcao: c.funcao, setor: c.setor, qra: c.qra, dc: c.dc }; if (c.adm || c.cargo === "adm") return toast("Essa conta já é Administrador"); }
+    else v = { cargo: ui.vcCargo, funcao: ui.vcFun, setor: ui.vcSetor };
+    if (document.getElementById("modal").classList.contains("show")) fechar();
+    ui.verComo = v; EU_REAL = EU; EU = simular(EU_REAL, v); ui.tab = ""; render(); window.scrollTo(0, 0);
+    return toast("👁 " + rotuloVC(v));
+  }
+  if (d.sairvc !== undefined) { if (!EU_REAL) return; EU = EU_REAL; EU_REAL = null; ui.verComo = null; ui.tab = "admin"; render(); window.scrollTo(0, 0); await recarregarTudo(); return; }
   if (d.pv) { e.stopPropagation(); return abrirPerfil(d.pv); }
   if (d.pfeditef) { fechar(); return setTimeout(() => formEf(d.pfeditef), 60); }
   if (d.pfconta) { fechar(); return setTimeout(() => formConta(d.pfconta), 60); }
