@@ -296,3 +296,8 @@ nav .nc{display:none}
 .crop-zoom{display:flex;align-items:center;gap:12px;margin:14px 4px 0}
 .crop-zoom span{font-size:20px;color:var(--mut);width:14px;text-align:center}
 .crop-zoom input{flex:1;accent-color:var(--acc);min-height:32px;padding:0;border:0;background:none}
+/* tirar do setor */
+.btn.perigo{color:#f09a8c;border-color:#8f3b3199}.btn.perigo:hover{background:#8f3b311a}
+.btn.perigo-cheio{background:#b5483b;color:#fff;border-color:#b5483b}
+.mv-saida .ic{background:#8f3b3122;border-color:#8f3b3166}
+#tirMot{margin-top:8px}

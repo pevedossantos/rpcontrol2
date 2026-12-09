@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "11";
+const VERSAO = "12";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -49,6 +49,7 @@ const ehAdm = () => !!EU && (EU.adm || EU.cargo === "adm") && !EU.bloqueado;
 const pode = k => { if (!EU || EU.bloqueado) return false; if (ehAdm()) return true; const a = D.acessos.find(x => x.cargo === EU.cargo); return !!(a && a.perms && a.perms[k]); };
 const abas = () => EU ? ["defm", "setores", "mov", "sol", "geral"].filter(pode) : [];
 const alto = () => pode("todos_setores");
+const podeTirar = ef => !!ef && (pode("editar_efetivos") || (EU.cargo === "cmd" && EU.setor === ef.setor && !EU.bloqueado && pode("tirar_proprio")));
 const marcaSetor = s => pode("presenca_todos") || (EU && EU.cargo === "cmd" && EU.setor === s && !EU.bloqueado);
 const minhaEtapa = () => EU ? Object.keys(ETAPA).filter(k => ETAPA[k][2] === EU.cargo || EU.cargo === "federal" || ehAdm()) : [];
 const cargoLinha = () => EU.cargo === "adm" ? "ADMINISTRADOR" : EU.cargo === "cmd" ? `${EU.funcao === "1CMD" ? "1º" : "2º"} COMANDO · SETOR ${String(EU.setor).toUpperCase()}` : (CARGO_NOME[EU.cargo] || "").toUpperCase() + (EU.adm ? " · ADM" : "");
@@ -312,7 +313,7 @@ function vMov() {
   D.mov.slice(0, 60).forEach(m => h += movLinha(m));
   return h + `</div></div></div>`;
 }
-const movLinha = m => `<div class="mv"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : "↔"}</div><div class="who"><b>${nomeLink("n:" + m.efetivo_nome, m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${nomeLink("n:" + m.por_nome, m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
+const movLinha = m => `<div class="mv${m.tipo === "saida" ? " mv-saida" : ""}"><div class="ic">${m.tipo === "setor" ? "🎖️" : m.tipo === "farda" ? "⬆️" : m.tipo === "saida" ? "🚪" : "↔"}</div><div class="who"><b>${nomeLink("n:" + m.efetivo_nome, m.efetivo_nome)}</b><span>${m.tipo === "farda" ? `${PAT[+m.de] || m.de} → ${PAT[+m.para] || m.para}` : m.tipo === "saida" ? `Saiu do Setor ${esc(m.de)}` : `${esc(m.de)} → ${esc(m.para)}`} · ${fmt(m.criado_em)} · por ${nomeLink("n:" + m.por_nome, m.por_nome)}${m.motivo ? " · " + esc(m.motivo) : ""}</span></div></div>`;
 
 function formEf(id) {
   const e = id ? D.efetivos.find(x => x.id === id) : { qra: "", dc: "", patente: 0, funcao: null, setor: ui.setor };
@@ -322,7 +323,7 @@ function formEf(id) {
   <label>Patente</label><select id="ePat">${PAT.map((p, i) => `<option value="${i}" ${i === e.patente ? "selected" : ""}>${p}</option>`).join("")}</select>
   <label>Função no setor</label><div class="chips">${[["", "Nenhuma"], ["1CMD", "1º Comando"], ["2CMD", "2º Comando"], ["1AUX", "1º Auxiliar"], ["2AUX", "2º Auxiliar"]].map(([k, n]) => `<button class="chip ${ui.efFun === k ? "on" : ""}" data-efun="${k}">${n}</button>`).join("")}</div>
   ${id ? `<div class="sub" style="margin-top:10px">Para mudar de setor, use Movimentação › Nova transferência.</div>` : ""}
-  <button class="btn" data-salvaref="${id || ""}">${id ? "Salvar" : "Cadastrar"}</button>${id ? `<button class="btn sec" data-removeref="${id}">Tirar do setor</button>` : ""}`);
+  <button class="btn" data-salvaref="${id || ""}">${id ? "Salvar" : "Cadastrar"}</button>${id ? `<button class="btn sec perigo" data-tirar="${id}">Tirar do setor</button>` : ""}`);
 }
 
 /* ===== SOLICITAÇÕES ===== */
@@ -470,12 +471,13 @@ async function abrirPerfil(alvo) {
   document.getElementById("sheet").innerHTML = `<div class="pf-carta"><button class="x pf-x" data-fechar>${svg("x")}</button>
     <div class="pf-ban ${bn ? "tem" : ""}" ${bn}></div><div class="pf-topo">${avatar(titulo, c && c.foto, "grande")}</div>
     <div class="pf-info"><h2 class="pf-nome">${esc(titulo)}</h2>${c ? `<div class="pf-cargo">${esc(cargoDe(c))}${c.bloqueado && ehAdm() ? " · BLOQUEADA" : ""}</div>` : ""}</div>
-    ${corpo}${ef && pode("editar_efetivos") ? `<button class="btn sec" data-pfeditef="${ef.id}">Editar efetivo</button>` : ""}
+    ${corpo}${ef && pode("editar_efetivos") ? `<button class="btn sec" data-pfeditef="${ef.id}">Editar efetivo</button>` : ""}${ef && ef.ativo !== false && podeTirar(ef) ? `<button class="btn sec perigo" data-tirar="${ef.id}">Tirar do setor</button>` : ""}
     ${c && ehAdm() && c.user_id !== EU.user_id ? `<button class="btn sec" data-pfconta="${c.user_id}">Gerenciar conta</button>` : ""}</div>`;
 }
 
 /* ===== ADMINISTRAÇÃO ===== */
 const PERM_ABAS = [["defm", "DEFM"], ["setores", "Setores"], ["mov", "Movimentação"], ["sol", "Solicitações"], ["geral", "Geral"]];
+const PERM_CMD = [["tirar_proprio", "Tirar efetivo do próprio setor", "Com motivo, fica registrado em Movimentação"]];
 const PERM_CAP = [["todos_setores", "Ver todos os setores", "Efetivos, atividade e listas de todos os setores"], ["presenca_todos", "Marcar presença em todos os setores", "O Comando sempre marca no próprio setor"], ["setorizar", "Setorizar e transferir", "Enviar da DEFM e mudar efetivos de setor"], ["editar_efetivos", "Editar efetivos", "Cadastrar, editar patente/função e tirar do setor"]];
 const cargoConta = c => c.cargo === "cmd" ? `${c.funcao === "1CMD" ? "1º" : "2º"} Comando · Setor ${esc(c.setor)}` : CARGO_NOME[c.cargo];
 function vAdmin() {
@@ -510,7 +512,7 @@ function vAdmAcessos() {
     const base = (D.acessos.find(a => a.cargo === cg) || { perms: {} }).perms; const pm = ed[cg] || base; const mud = !!ed[cg];
     h += `<div class="card"><div class="hrow"><h2>${CARGO_NOME[cg]}</h2>${mud ? `<button class="btn sm" data-salvarac="${cg}">Salvar</button>` : ""}</div>
     <div class="sub" style="margin:-4px 0 6px">Abas</div><div class="chips">${PERM_ABAS.map(([k, n]) => `<button class="chip ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}">${pm[k] ? "✓ " : ""}${n}</button>`).join("")}</div>
-    <div class="sub" style="margin:12px 0 2px">Pode fazer</div>${PERM_CAP.map(([k, n, ds]) => `<button class="tgl ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}"><span class="sw"></span><span><b>${n}</b><small>${ds}</small></span></button>`).join("")}
+    <div class="sub" style="margin:12px 0 2px">Pode fazer</div>${(cg === "cmd" ? PERM_CMD.concat(PERM_CAP) : PERM_CAP).map(([k, n, ds]) => `<button class="tgl ${pm[k] ? "on" : ""}" data-perm="${cg}|${k}"><span class="sw"></span><span><b>${n}</b><small>${ds}</small></span></button>`).join("")}
     ${cg === "cmd" ? `<div class="sub" style="margin-top:8px">O Comando sempre vê e marca presença no próprio setor.</div>` : ""}</div>`;
   });
   return h + `</div>`;
@@ -702,7 +704,7 @@ document.addEventListener("click", async e => {
     atual[k] = !atual[k]; ui.acEd[cg] = atual; return render();
   }
   if (d.salvarac) {
-    const cg = d.salvarac, pm = {}; Object.entries(ui.acEd[cg]).forEach(([k, v]) => { if (v) pm[k] = true; });
+    const cg = d.salvarac, pm = {}; Object.entries(ui.acEd[cg]).forEach(([k, v]) => { if (v) pm[k] = true; else if (k === "tirar_proprio") pm[k] = false; });
     if (await rodar(sb.rpc("rc_salvar_acessos", { p_cargo: cg, p_perms: pm }), `✓ Acessos de ${CARGO_NOME[cg]} salvos`)) { delete ui.acEd[cg]; await recarregarTudo(); }
     return;
   }
@@ -765,7 +767,20 @@ document.addEventListener("click", async e => {
     if (await rodar(d.salvaref ? sb.from("rc_efetivos").update(dados).eq("id", d.salvaref) : sb.from("rc_efetivos").insert({ ...dados, setor: ui.setor }), d.salvaref ? "✓ Efetivo atualizado" : "✓ Efetivo cadastrado")) await recarregarTudo();
     return;
   }
-  if (d.removeref) { const x = D.efetivos.find(y => y.id === d.removeref); if (!confirm(`Tirar ${x.qra} do Setor ${x.setor}? Ele sai das listas, mas o histórico fica guardado.`)) return; fechar(); if (await rodar(sb.from("rc_efetivos").update({ ativo: false, funcao: null }).eq("id", x.id), "Efetivo retirado do setor")) await recarregarTudo(); return; }
+  if (d.tirar) {
+    const x = D.efetivos.find(y => y.id === d.tirar); if (!x) return; ui.tirMot = "";
+    return modal(`<div class="mh"><h2>Tirar do setor</h2>${X}</div><div class="sub"><b>${esc(x.qra)}</b> · ${PAT[x.patente]} · Setor ${esc(x.setor)}<br>Ele sai da lista do setor e da presença. O histórico fica guardado em Movimentação.</div>
+      <label>Motivo</label><div class="chips">${["Saiu da base", "Inatividade", "Pediu para sair", "Expulsão"].map(m => `<button class="chip" data-tirmot="${m}">${m}</button>`).join("")}</div>
+      <textarea id="tirMot" rows="2" maxlength="200" placeholder="Escreva o motivo"></textarea><button class="btn perigo-cheio" data-tirarok="${x.id}">Tirar ${esc(x.qra)} do setor</button>`);
+  }
+  if (d.tirmot) { document.getElementById("tirMot").value = d.tirmot; document.querySelectorAll("[data-tirmot]").forEach(c => c.classList.toggle("on", c === b)); return; }
+  if (d.tirarok) {
+    const mot = document.getElementById("tirMot").value.trim(); if (mot.length < 3) return toast("Escreva o motivo");
+    const x = D.efetivos.find(y => y.id === d.tirarok); b.disabled = true;
+    if (await rodar(sb.rpc("rc_tirar_efetivo", { p_efetivo: d.tirarok, p_motivo: mot }), `✓ ${x ? x.qra : "Efetivo"} saiu do setor`)) { fechar(); ui.ger = (ui.ger || 0) + 1; D.efetivos = D.efetivos.filter(y => y.id !== d.tirarok); render(); await recarregarTudo(); }
+    else b.disabled = false;
+    return;
+  }
   // Movimentação
   if (d.movsel) { const [id, s] = d.movsel.split("|"); ui.movSel[id] = ui.movSel[id] === s ? "" : s; return render(); }
   if (d.setorizar) { const s = ui.movSel[d.setorizar]; if (!s) return; const x = D.defm.find(y => y.id === d.setorizar); if (await rodar(sb.rpc("rc_setorizar", { p_defm: d.setorizar, p_setor: s }), `✓ ${x.qra} enviado para o Setor ${s}`)) await recarregarTudo(); return; }

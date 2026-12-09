@@ -47,12 +47,14 @@ create table if not exists public.rc_acessos (
 );
 insert into public.rc_acessos (cargo, perms) values
   ('defm',    '{"defm":true}'),
-  ('cmd',     '{"setores":true,"sol":true}'),
+  ('cmd',     '{"setores":true,"sol":true,"tirar_proprio":true}'),
   ('tengen',  '{"defm":true,"setores":true,"mov":true,"sol":true,"geral":true,"todos_setores":true,"presenca_todos":true,"setorizar":true}'),
   ('celgen',  '{"sol":true,"geral":true,"todos_setores":true}'),
   ('adjunto', '{"sol":true,"geral":true,"todos_setores":true}'),
   ('federal', '{"defm":true,"setores":true,"mov":true,"sol":true,"geral":true,"todos_setores":true,"presenca_todos":true,"setorizar":true}')
 on conflict (cargo) do nothing;
+-- Migração: o Comando pode tirar efetivo do próprio setor (só liga se o ADM ainda não decidiu)
+update public.rc_acessos set perms = perms || '{"tirar_proprio":true}' where cargo = 'cmd' and not (perms ? 'tirar_proprio');
 
 -- Registro de atividades (só o Administrador lê)
 create table if not exists public.rc_log (
@@ -293,7 +295,7 @@ create index if not exists rc_solicitacoes_status_idx on public.rc_solicitacoes 
 -- Histórico de movimentações (setorização, transferência, subida de farda)
 create table if not exists public.rc_movimentacoes (
   id           uuid primary key default gen_random_uuid(),
-  tipo         text not null check (tipo in ('setor','transf','farda')),
+  tipo         text not null check (tipo in ('setor','transf','farda','saida')),
   efetivo_nome text not null default '',
   de           text not null default '',
   para         text not null default '',
@@ -301,6 +303,11 @@ create table if not exists public.rc_movimentacoes (
   por_nome     text not null default '',
   criado_em    timestamptz not null default now()
 );
+-- Migração: tipo "saida" (efetivo tirado do setor)
+do $$ begin
+  alter table public.rc_movimentacoes drop constraint if exists rc_movimentacoes_tipo_check;
+  alter table public.rc_movimentacoes add constraint rc_movimentacoes_tipo_check check (tipo in ('setor','transf','farda','saida'));
+end $$;
 
 -- ---------------------------------------------------------------------
 -- Ações (validam o cargo de quem chama)
@@ -554,6 +561,27 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
+-- Tirar efetivo do setor (com motivo). O Comando só no próprio setor.
+-- ---------------------------------------------------------------------
+create or replace function public.rc_tirar_efetivo(p_efetivo uuid, p_motivo text) returns void
+language plpgsql security definer set search_path = public as $$
+declare eu rc_contas; e rc_efetivos;
+begin
+  select * into eu from rc_contas where user_id = auth.uid();
+  select * into e from rc_efetivos where id = p_efetivo and ativo for update;
+  if e.id is null then raise exception 'Efetivo não encontrado.'; end if;
+  if not (rc_pode('editar_efetivos')
+          or (eu.cargo = 'cmd' and eu.setor = e.setor and not eu.bloqueado and rc_pode('tirar_proprio'))) then
+    raise exception 'Você só pode tirar efetivos do seu setor.';
+  end if;
+  p_motivo := trim(coalesce(p_motivo, ''));
+  if length(p_motivo) < 3 then raise exception 'Escreva o motivo.'; end if;
+  insert into rc_movimentacoes (tipo, efetivo_nome, de, para, motivo, por_nome)
+  values ('saida', e.qra, e.setor, 'Saiu do setor', left(p_motivo, 200), eu.qra);
+  update rc_efetivos set ativo = false, funcao = null where id = e.id;
+end $$;
+
+-- ---------------------------------------------------------------------
 -- Registro automático de mudanças em efetivos e DEFM
 -- ---------------------------------------------------------------------
 create or replace function public.rc_log_efetivo() returns trigger
@@ -561,7 +589,8 @@ language plpgsql security definer set search_path = public as $$
 begin
   if tg_op = 'INSERT' then perform rc_anotar('Cadastrou efetivo', new.qra || ' · Setor ' || new.setor);
   elsif tg_op = 'DELETE' then perform rc_anotar('Apagou efetivo', old.qra);
-  elsif old.ativo and not new.ativo then perform rc_anotar('Tirou do setor', new.qra || ' · Setor ' || new.setor);
+  elsif old.ativo and not new.ativo then perform rc_anotar('Tirou do setor', new.qra || ' · Setor ' || new.setor
+          || coalesce(' · ' || (select motivo from rc_movimentacoes where tipo = 'saida' and efetivo_nome = new.qra order by criado_em desc limit 1), ''));
   elsif old.patente <> new.patente or coalesce(old.funcao,'') <> coalesce(new.funcao,'') or old.qra <> new.qra or old.dc <> new.dc then
     perform rc_anotar('Editou efetivo', new.qra);
   end if;
@@ -643,12 +672,12 @@ revoke all on function public.rc_anotar(text,text) from public, anon, authentica
 
 revoke all on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
-  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
+  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb), public.rc_tirar_efetivo(uuid,text),
   public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
   public.rc_meu_nome(text,text), public.rc_minha_imagem(text,text), public.rc_ver_perfil(uuid,text,text), public.rc_ativo() from public, anon;
 grant execute on function public.rc_registrar(text,text), public.rc_definir_conta(uuid,text,text,text,boolean),
   public.rc_remover_conta(uuid), public.rc_setorizar(uuid,text), public.rc_transferir(uuid,text,text),
-  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb),
+  public.rc_solicitar(text,uuid,int,int,text), public.rc_responder(uuid,text), public.rc_importar(), public.rc_defm_importar(jsonb), public.rc_tirar_efetivo(uuid,text),
   public.rc_bloquear(uuid,boolean), public.rc_redefinir_senha(uuid,text), public.rc_salvar_acessos(text,jsonb),
   public.rc_eu(), public.rc_cargo(), public.rc_adm(), public.rc_alto(), public.rc_ve_setor(text), public.rc_ve_defm(),
   public.rc_pode(text), public.rc_marca_setor(text),
