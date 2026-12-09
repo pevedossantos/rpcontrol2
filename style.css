@@ -304,3 +304,4 @@ nav .nc{display:none}
 /* lista de presença: grupos */
 .grp{font-size:11px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--acc2);padding:14px 0 4px;border-top:1px solid var(--line)}
 .grp:first-of-type{border-top:0;padding-top:4px}.grp+.row{border-top:0}
+.chip.atual{opacity:.35;cursor:not-allowed}

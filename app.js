@@ -2,7 +2,7 @@
 // Front-end estático (GitHub Pages) + Supabase (banco, login). Regras de acesso ficam no banco (supabase/schema.sql).
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm";
 
-const VERSAO = "14";
+const VERSAO = "15";
 const DOMINIO_USUARIO = "rc2-solano.com"; // login só com usuário (ex.: ADM) vira usuario@rc2-solano.com por baixo
 const slug = s => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, ".").replace(/[^a-z0-9._-]/g, "");
 const emailLogin = s => s.includes("@") ? s.toLowerCase() : slug(s) + "@" + DOMINIO_USUARIO;
@@ -475,7 +475,7 @@ async function abrirPerfil(alvo) {
   document.getElementById("sheet").innerHTML = `<div class="pf-carta"><button class="x pf-x" data-fechar>${svg("x")}</button>
     <div class="pf-ban ${bn ? "tem" : ""}" ${bn}></div><div class="pf-topo">${avatar(titulo, c && c.foto, "grande")}</div>
     <div class="pf-info"><h2 class="pf-nome">${esc(titulo)}</h2>${c ? `<div class="pf-cargo">${esc(cargoDe(c))}${c.bloqueado && ehAdm() ? " · BLOQUEADA" : ""}</div>` : ""}</div>
-    ${corpo}${ef && pode("editar_efetivos") ? `<button class="btn sec" data-pfeditef="${ef.id}">Editar efetivo</button>` : ""}${ef && ef.ativo !== false && podeTirar(ef) ? `<button class="btn sec perigo" data-tirar="${ef.id}">Tirar do setor</button>` : ""}
+    ${corpo}${ef && pode("editar_efetivos") ? `<button class="btn sec" data-pfeditef="${ef.id}">Editar efetivo</button>` : ""}${ef && ef.ativo !== false && pode("setorizar") ? `<button class="btn sec" data-transf="${ef.id}">Transferir de setor</button>` : ""}${ef && ef.ativo !== false && podeTirar(ef) ? `<button class="btn sec perigo" data-tirar="${ef.id}">Tirar do setor</button>` : ""}
     ${c && ehAdm() && c.user_id !== EU.user_id ? `<button class="btn sec" data-pfconta="${c.user_id}">Gerenciar conta</button>` : ""}</div>`;
 }
 
@@ -789,13 +789,18 @@ document.addEventListener("click", async e => {
   if (d.movsel) { const [id, s] = d.movsel.split("|"); ui.movSel[id] = ui.movSel[id] === s ? "" : s; return render(); }
   if (d.setorizar) { const s = ui.movSel[d.setorizar]; if (!s) return; const x = D.defm.find(y => y.id === d.setorizar); if (await rodar(sb.rpc("rc_setorizar", { p_defm: d.setorizar, p_setor: s }), `✓ ${x.qra} enviado para o Setor ${s}`)) await recarregarTudo(); return; }
   if (d.transf !== undefined) {
-    ui.trSetor = "";
-    modal(`<div class="mh"><h2>Transferência</h2>${X}</div><label>Efetivo</label><select id="tEf">${D.efetivos.slice().sort((a, b) => a.qra.localeCompare(b.qra)).map(x => `<option value="${x.id}">${esc(x.qra)} · ${x.setor}</option>`).join("")}</select>
-    <label>Novo setor</label><div class="grid4">${SETORES.map(s => `<button class="chip" data-trset="${s}">${s}</button>`).join("")}</div><label>Motivo</label><input id="tMot" placeholder="Opcional"><button class="btn" data-transferir>Transferir</button>`);
+    ui.trSetor = ""; const pre = D.efetivos.find(x => x.id === d.transf);
+    if (pre) fechar();
+    setTimeout(() => {
+      modal(`<div class="mh"><h2>Transferir de setor</h2>${X}</div><label>Efetivo</label><select id="tEf">${D.efetivos.slice().sort((a, b) => a.qra.localeCompare(b.qra)).map(x => `<option value="${x.id}" ${pre && pre.id === x.id ? "selected" : ""}>${esc(x.qra)} · Setor ${x.setor}</option>`).join("")}</select>
+      <label>Novo setor</label><div class="grid4" id="trSetores">${SETORES.map(s => `<button class="chip" data-trset="${s}">${s}</button>`).join("")}</div><label>Motivo</label><input id="tMot" placeholder="Opcional"><button class="btn" data-transferir>Transferir</button>`);
+      const marca = () => { const ef = D.efetivos.find(x => x.id === document.getElementById("tEf").value); document.querySelectorAll("#trSetores .chip").forEach(c => { const atual = ef && c.dataset.trset === ef.setor; c.disabled = atual; c.classList.toggle("atual", atual); if (atual && ui.trSetor === c.dataset.trset) { ui.trSetor = ""; c.classList.remove("on"); } }); };
+      document.getElementById("tEf").addEventListener("change", marca); marca();
+    }, pre ? 60 : 0);
     return;
   }
   if (d.trset) { ui.trSetor = d.trset; b.parentNode.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === b)); return; }
-  if (d.transferir !== undefined) { if (!ui.trSetor) return toast("Escolha o novo setor"); const id = document.getElementById("tEf").value; fechar(); if (await rodar(sb.rpc("rc_transferir", { p_efetivo: id, p_setor: ui.trSetor, p_motivo: document.getElementById("tMot")?.value || "" }), "✓ Transferência registrada")) await recarregarTudo(); return; }
+  if (d.transferir !== undefined) { if (!ui.trSetor) return toast("Escolha o novo setor"); { const ef = D.efetivos.find(x => x.id === document.getElementById("tEf").value); if (ef && ef.setor === ui.trSetor) return toast("Ele já está nesse setor"); } const id = document.getElementById("tEf").value; fechar(); if (await rodar(sb.rpc("rc_transferir", { p_efetivo: id, p_setor: ui.trSetor, p_motivo: document.getElementById("tMot")?.value || "" }), "✓ Transferência registrada")) await recarregarTudo(); return; }
   // Solicitações
   if (d.solf) { ui.solF = d.solf; return render(); }
   if (d.soltipo !== undefined) { ui.solTipo = ui.solTipo === d.soltipo ? "" : d.soltipo; return render(); }
